@@ -23,6 +23,9 @@ from jarvis.persona import (
     save_extracted_memories,
 )
 from jarvis.memory.short_term import get_short_term
+
+# Cache last detected emotion for next-turn system prompt
+_last_emotion = "neutral"
 from jarvis.memory.long_term import long_term
 
 app = FastAPI(title="Jarvis", version="1.0")
@@ -48,19 +51,14 @@ async def chat(req: ChatRequest):
             headers={"Cache-Control": "no-cache"})
 
     async def _stream():
+        global _last_emotion
         loop = asyncio.get_event_loop()
         request_id = str(uuid.uuid4())[:8]
         yield _sse("meta", json.dumps({"request_id": request_id}))
 
-        # 1. 情绪检测 (在 executor 中, 不阻塞事件循环)
-        emotion = await loop.run_in_executor(_executor, detect_emotion, user_message)
-        yield _sse("emotion", json.dumps(emotion))
-
-        emotion_str = emotion.get("detected", "neutral") if isinstance(emotion, dict) else "neutral"
-
-        # 2. 构建系统提示词
+        # 1. 用上次缓存的情���构建系统提示词（省掉一次 LLM 调用）
         system_prompt = await loop.run_in_executor(
-            _executor, build_system_prompt, emotion_str
+            _executor, build_system_prompt, _last_emotion
         )
 
         # 3. 保存用户消息
@@ -145,18 +143,22 @@ async def chat(req: ChatRequest):
         # 5. 保存回复
         st.add_turn(role="assistant", content=full_text)
 
-        # 6. 提取记忆 (后台, 不阻塞)
-        try:
-            extractions = await loop.run_in_executor(
-                _executor, extract_memories, user_message, full_text
-            )
-            await loop.run_in_executor(
-                _executor, save_extracted_memories, extractions, str(uuid.uuid4())
-            )
-            if extractions.get("extractions"):
-                yield _sse("memory", json.dumps({"extractions": extractions["extractions"]}))
-        except Exception:
-            pass
+        # 6. 后台: 情绪检测 + 记忆提取 (不阻塞响应)
+        def _background_tasks():
+            global _last_emotion
+            try:
+                emotion = detect_emotion(user_message)
+                if isinstance(emotion, dict):
+                    _last_emotion = emotion.get("detected", "neutral")
+            except Exception:
+                pass
+            try:
+                extractions = extract_memories(user_message, full_text)
+                save_extracted_memories(extractions, str(uuid.uuid4()))
+            except Exception:
+                pass
+
+        loop.run_in_executor(_executor, _background_tasks)
 
         yield _sse("done", json.dumps({"text": full_text}))
 

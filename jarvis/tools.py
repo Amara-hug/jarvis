@@ -75,7 +75,7 @@ if ($cmd) {{ $cmd }}
         CREATE_NO_WINDOW = 0x08000000
         result = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True, text=True, timeout=8,
+            capture_output=True, text=True, timeout=3,
             creationflags=CREATE_NO_WINDOW,
         )
         lines = [l.strip() for l in result.stdout.splitlines() if l.strip()]
