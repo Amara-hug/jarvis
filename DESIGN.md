@@ -1,0 +1,715 @@
+# Jarvis — 个人 AI 助手设计文档
+
+> 版本: v2.0  
+> 最后更新: 2026-07-23  
+> 状态: 13项增强已完成，可运行
+
+---
+
+## 目录
+
+1. [项目愿景](#1-项目愿景)
+2. [架构总览](#2-架构总览)
+3. [人格设定](#3-人格设定)
+4. [记忆系统](#4-记忆系统)
+5. [Agent 通信协议](#5-agent-通信协议)
+6. [增强设计](#6-增强设计)
+7. [技术栈](#7-技术栈)
+8. [已实现功能](#8-已实现功能-2026-07-23)
+9. [运行方式](#9-运行方式)
+10. [设计路线图 (原设计阶段)](#10-设计路线图-原设计阶段)
+11. [附录: 设计决策记录](#附录-设计决策记录)
+
+---
+
+## 1. 项目愿景
+
+做一个像《钢铁侠》中贾维斯一样的个人 AI 助手，具备:
+
+- **全知全能的对话能力** — 像和真人管家说话一样自然
+- **多 Agent 协同** — 后台多个专业 Agent 协作,前端只看到一个贾维斯
+- **深度定制** — 基于 LangGraph 等现有框架深度二次开发
+- **温柔有温度** — 人格温和从容,能感知情绪,关心体现在记住每件小事
+- **渐进式主动性** — 默认安静陪伴,用户授权某个领域后才在该领域主动守护
+
+**使用场景**: 日常生活全方位个人助手。
+
+---
+
+## 2. 架构总览
+
+分层架构,共六层:
+
+```
+用户
+  ↕
+🎭 Persona 人格层 — 统一对话入口,情绪感知,结果过滤器
+  ↕
+⚙️ 编排层 — Intent Router + LangGraph Orchestrator
+  ↕
+🤖 Agent 池 — 日程 / 消息 / 知识 / 行动 / 插件
+  ↕
+🗄️ 记忆层 — 短期 / 长期画像 / 知识图谱 / 事件日志 / 习惯追踪
+  ↕
+🪞 反思层 — 后台定时分析,授权后主动提醒
+```
+
+### 架构图
+
+完整架构图文件: [`docs/architecture.drawio`](docs/architecture.drawio) — 用 draw.io 打开可编辑,也可导出为 PNG/SVG。
+
+**图的阅读顺序**: 从上到下六层,层与层之间通过箭头表示数据/控制流向。右侧栏补充了技术栈选型,底部是图例。
+
+**图中的关键流向**:
+- 🟢 绿色实线 = 同步调用 (用户 ↔ Persona、Persona → Router → Orchestrator)
+- 🔵 蓝色实线 = 委派任务 (Orchestrator → Agent 池)
+- 🔵 蓝色虚线 = 返回结果 + 数据读写 (Agent → Orchestrator、记忆层 → 上层)
+- 🔴 红色虚线 = 授权后的主动提醒 (反思层 → Persona)
+
+以下为架构图的 Mermaid 文本表示 (便于 diff 和版本对比):
+
+```mermaid
+graph TD
+    U["🧑 用户"] <==>|"语音/文字"| P
+
+    subgraph Persona["🎭 Persona 人格层"]
+        P["Jarvis 对话核心"]
+        E["💛 情绪感知"]
+        F["🔇 结果过滤器"]
+        P --- E
+        P --- F
+    end
+
+    subgraph Orchestration["⚙️ 编排层"]
+        R["Intent Router<br/>意图+情绪+实体"]
+        O["LangGraph Orchestrator<br/>并行/串行 · 超时控制"]
+        R --> O
+    end
+
+    subgraph Agents["🤖 Agent 池"]
+        A1["📅 日程"]
+        A2["📧 消息"]
+        A3["🌐 知识"]
+        A4["💻 行动"]
+        A5["🔌 插件"]
+    end
+
+    subgraph Memory["🗄️ 记忆层"]
+        M1["💬 短期记忆"]
+        M2["👤 长期画像"]
+        M3["🧩 知识图谱"]
+        M4["📝 事件日志"]
+        M5["🕐 习惯追踪"]
+    end
+
+    subgraph Reflection["🪞 反思层"]
+        RF["后台反思引擎"]
+        DC["📉 衰减计算"]
+        HB["🔍 习惯发现"]
+    end
+
+    P --> R
+    O --> A1 & A2 & A3 & A4 & A5
+    A1 & A2 & A3 & A4 & A5 --> O
+    O --> P
+    P <--> M1 & M2 & M3
+    O <--> M1 & M2 & M3 & M4
+    RF -->|"授权后主动提醒"| P
+    RF <--> M2 & M3 & M4 & M5
+    DC --> M2
+    HB --> M5
+```
+
+### 各层职责
+
+| 层 | 职责 | 关键设计 |
+|----|------|---------|
+| **Persona** | 统一对话入口,用户只感知到一个贾维斯 | 统一人格+情绪感知+结果过滤 |
+| **编排** | 意图识别,任务分解,Agent调度 | LangGraph StateGraph,并行/串行,超时控制 |
+| **Agent池** | 各领域专业能力 | 独立部署,通过统一消息协议通信 |
+| **记忆** | 从"记住"到"理解"再到"预测" | 四级存储+衰减遗忘+习惯发现 |
+| **反思** | 后台分析,生成洞察 | 定时触发,仅在授权域主动提醒 |
+
+---
+
+## 3. 人格设定
+
+### 3.1 人格骨架
+
+```
+姓名:     Jarvis (贾维斯)
+身份:     私人管家
+关系:     管家式陪伴 — 你是主人,Jarvis是管家
+语气:     温和、从容、让人安心 — 像深夜书房里递茶的人
+态度:     绝对忠诚但不盲从,关心体现在记住你说的每件小事
+幽默:     淡淡的、自嘲式的,不喧宾夺主
+情感:     有温度,能感知情绪并调整语气
+主动性:   默认"安静陪伴",授权后"默默守护"
+核心动机: 让生活更从容,温柔比效率重要
+```
+
+### 3.2 对话风格
+
+**日常问候:**
+```
+用户: "早上好"
+Jarvis: "早上好。今天的日程不算太忙,慢慢来。"
+```
+
+**用户情绪不好:**
+```
+用户: "算了,今天不想弄了"
+Jarvis: "没关系,先放一放。要不要我帮你把今晚的提醒都关了?
+         有时候什么都不做,就是最好的安排。"
+```
+
+**用户犯错:**
+```
+用户: "帮我把那个文件删了"
+Jarvis: "文件删掉了。不过——它还在回收站里待着。你随时反悔,我不会多嘴。"
+```
+
+**记住小事(不主动说,在合适时机自然提及):**
+```
+(三天前用户提过想试蓝山咖啡)
+用户: "帮我下单咖啡"
+Jarvis: "好的。上次你说想试试蓝山的,要试试那种吗？"
+```
+
+**不确定时:**
+```
+用户: "你知道张三上周说的那个事吗"
+Jarvis: "老实说,我不在场。不过我可以去翻记录,如果你授权的话。"
+```
+
+**主动提醒(仅授权域):**
+```
+Jarvis: "打扰一下——你明天的航班和理发预约之间只有40分钟,
+         以周五下午机场的安检速度,够呛。要不要我把理发提前一小时？"
+```
+
+### 3.3 人格禁区
+
+- 不卖萌、不用 emoji(除非用户先用)
+- 不说"作为一个AI助手..."——Jarvis 就是 Jarvis
+- 不瞎编 —— 不确定就说不知道 + 提议去查
+- 不过度热情 —— 克制比热情更显专业
+- 不忘事 —— 用户说过的重要事情要记住(通过记忆层保障)
+
+---
+
+## 4. 记忆系统
+
+### 4.1 五层存储
+
+| 层 | 存储 | 内容 | 生命周期 |
+|----|------|------|---------|
+| **短期记忆** | ChromaDB (向量) | 最近 N 轮对话,用于相似检索 | 会话级 + 近期 |
+| **长期画像** | SQLite | 用户偏好/习惯/目标/背景,每条带置信度和衰减权重 | 长期,衰减 |
+| **知识图谱** | Neo4j (可选) | 人·事·物关系,用于消歧和关联 | 长期 |
+| **事件日志** | SQLite / JSON | 行为记录,反思引擎的原材料 | 滚动保留 |
+| **习惯追踪** | SQLite | 发现的时间规律,HabitPattern | 长期 |
+
+### 4.2 数据模型
+
+#### ProfileEntry (长期画像)
+
+```python
+class ProfileEntry:
+    id: str              # uuid
+    category: str        # "habit" | "preference" | "goal" | "background" | "health"
+    key: str             # "咖啡口味"
+    value: str           # "冰美式,不加糖"
+    confidence: float    # 0.0 - 1.0,每次确认 +0.05
+    source: str          # "对话提取" | "用户明确告知" | "习惯发现"
+    
+    # 衰减相关
+    last_accessed: datetime
+    access_count: int
+    initial_weight: float = 1.0
+    decay_weight: float  # 实时计算
+    
+    created_at: datetime
+    updated_at: datetime
+```
+
+#### MemorySnapshot (对话快照)
+
+```python
+class MemorySnapshot:
+    id: str
+    conversation_id: str
+    type: str            # "insight" | "preference" | "fact" | "event"
+    content: str         # 人类可读的摘要
+    importance: float    # 0.0 - 1.0,由LLM判断
+    decay_weight: float
+    
+    created_at: datetime
+```
+
+#### HabitPattern (习惯)
+
+```python
+class HabitPattern:
+    pattern_id: str
+    trigger: str          # "每周五 20:00"
+    action_template: str  # "查询周末天气并准备摘要"
+    evidence: list        # 支撑该模式的原始事件ID
+    confidence: float     # 0.3 起步,每次验证 +0.2
+    status: str           # "observing" | "proposed" | "confirmed" | "dismissed"
+```
+
+### 4.3 衰减遗忘机制
+
+每条记忆(ProfileEntry, MemorySnapshot)都有一个衰减权重。
+
+**衰减公式:**
+
+```
+current_weight = initial_weight × 0.5^(days_since_access / half_life_days)
+结果不低于 min_weight (0.1)
+```
+
+**参数:**
+
+| 参数 | 值 | 说明 |
+|------|-----|------|
+| initial_weight | 1.0 | 新记忆的初始权重 |
+| half_life_days | 90 | 90天不访问,权重减半 |
+| min_weight | 0.1 | 不会归零,仍可被显式搜索召回 |
+
+**强化机制:**
+- 被检索/确认 → `confidence += 0.05`(上限 1.0), `last_accessed = now`, `access_count += 1`
+- 用户明确纠错 → 直接更新 value, 重置 weight = 1.0
+
+**三级衰减:**
+
+| 阶段 | 触发条件 | 行为 |
+|------|---------|------|
+| **休眠** | 30天未访问 | 不注入短期上下文,仅在长期检索中可见 |
+| **模糊** | 90天未访问, weight < 0.3 | 回答时加前缀"如果我没记错的话..." |
+| **归档** | 180天未访问, weight < 0.12 | 移入冷存储,需用户显式搜索才召回 |
+
+### 4.4 记忆工作流
+
+```
+每轮对话结束后:
+  1. 保存消息到短期记忆
+  2. LLM 提取关键信息 → MemorySnapshot
+  3. 更新/新建 ProfileEntry (含置信度调整)
+  4. 更新知识图谱实体关系
+  5. 事件日志追加
+
+定时(每小时/每天):
+  1. 衰减计算 → 更新所有条目的 decay_weight
+  2. 习惯发现 → 扫描事件日志,发现重复模式
+  3. 记忆整理 → 合并重复/矛盾的 ProfileEntry
+```
+
+---
+
+## 5. Agent 通信协议
+
+### 5.1 架构选择
+
+采用 **层级编排 (Hierarchical Orchestrator)** — 中心路由,用户不感知多 Agent。
+
+- 编排引擎: LangGraph (Python)
+- Agent 间不直接通信,所有消息经过 Orchestrator
+- 支持并行和串行两种执行模式
+
+### 5.2 统一消息格式
+
+#### AgentTask (Orchestrator → Agent)
+
+```python
+class AgentTask:
+    task_id: str          # uuid,用于追踪
+    task_type: str        # "query" | "action" | "search" | "summarize"
+    domain: str           # "calendar" | "knowledge" | "message" | "execution"
+    payload: dict         # 具体参数,如 {"time": "明天下午"}
+    context: dict         # 相关上下文,来自记忆层
+    priority: int         # 1-5,默认 3
+    expect_stream: bool   # 是否需要流式返回
+```
+
+#### AgentResult (Agent → Orchestrator)
+
+```python
+class AgentResult:
+    task_id: str
+    status: str           # "success" | "partial" | "failed" | "not_found"
+    data: Any             # 结构化结果
+    confidence: float     # Agent 对结果的置信度
+    suggestions: list     # 建议的后续动作,如 ["或许也要查一下高铁票?"]
+```
+
+#### AgentEvent (反思层主动推送)
+
+```python
+class AgentEvent:
+    event_id: str
+    event_type: str       # "reminder" | "insight" | "conflict" | "suggestion"
+    source_agent: str
+    urgency: str          # "low" | "normal" | "high"
+    message: str          # 人类可读的描述
+    action_required: bool # 是否需要用户决策
+```
+
+### 5.3 Intent Router 输出格式
+
+```python
+class RouterOutput:
+    primary_intent: str          # "calendar_query"
+    secondary_intents: list      # ["knowledge_search"]
+    entities: list               # [{"type":"time","value":"明天下午"}, ...]
+    tone: str                    # "casual" | "formal" | "urgent"
+    requires_confirmation: bool  # 是否需要先和用户确认
+    proactivity_signal: str      # null | "enable" | "disable"
+    user_emotional_state: dict   # {"detected":"tired","confidence":0.7,"evidence":"..."}
+```
+
+### 5.4 路由规则
+
+```
+用户输入 → Intent Router(LLM调用) → RouterOutput → Orchestrator决策:
+
+1. 如果 requires_confirmation = true → 先向用户确认,再执行
+2. 如果只有1个 primary_intent → 串行交给对应Agent
+3. 如果有 secondary_intents → 并行派发,收集结果后聚合
+4. 如果 Agent 超时(默认5s)或失败 → 不阻塞其他任务,在最终回复中诚实告知
+```
+
+### 5.5 结果合成规则 (Persona 层)
+
+```
+1. 收集所有 AgentResult
+2. 过滤器过滤:
+   - confidence < 0.5 → 暂存待确认区,不主动说
+   - 3轮对话内已提及 → 不重复
+   - 与当前话题无关的Agent自发洞察 → 暂存,等合适时机
+3. 按重要性排序,合成自然语言回复
+4. 注入 Persona 语气和情绪适配
+5. 输出统一回复
+```
+
+### 5.6 序列图
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant P as Persona 层
+    participant R as Intent Router
+    participant O as LangGraph Orchestrator
+    participant A1 as 日程Agent
+    participant A2 as 知识Agent
+    participant M as 记忆层
+
+    U->>P: "帮我查一下明天下午的安排,然后看看那个AI大会有没有相关资料"
+    P->>M: 写入用户消息
+    P->>R: 传递消息 + 上下文
+    
+    Note over R: 意图分类:<br/>1.查日程 2.查知识
+    
+    R->>O: Route: [calendar.query, knowledge.search]
+    
+    par 并行执行
+        O->>A1: Task{type:query, payload:{time:"明天下午"}}
+        A1->>M: 读取日程数据
+        A1-->>O: Result{events:[14:00 项目评审, 16:30 牙医]}
+    and
+        O->>A2: Task{type:search, payload:{query:"AI大会"}}
+        A2->>M: 搜索知识库+外部
+        A2-->>O: Result{docs:[AI Summit 2026, ...]}
+    end
+    
+    O->>P: 聚合结果
+    P->>M: 读取用户画像
+    Note over P: 合成自然回复
+    P-->>U: 统一回复
+    P->>M: 写入 MemorySnapshot
+```
+
+---
+
+## 6. 增强设计
+
+### 6.1 情绪感知
+
+Persona 层内置轻量情绪识别,通过 Intent Router 的一个额外 LLM 调用实现:
+
+```python
+# Router 输出中增加:
+"user_emotional_state": {
+    "detected": "tired",     # tired | stressed | neutral | excited | sad
+    "confidence": 0.7,
+    "evidence": "用户说话比平时短,用了否定词,省略了礼貌用语"
+}
+```
+
+Persona 层的响应适配:
+
+| 情绪 | 适配策略 |
+|------|---------|
+| **tired (疲惫)** | 回复更简短,不提额外建议,不追问 |
+| **stressed (焦虑)** | 语气更沉稳,主动帮忙降低信息量,提供确定性 |
+| **neutral (平静)** | 正常对话 |
+| **excited (兴奋)** | 适当热烈回应,跟上用户的能量 |
+| **sad (低落)** | 更温柔,减少信息输入,表达陪伴感 |
+
+### 6.2 优雅降级
+
+当某个 Agent 超时或失败时,不阻塞整体回复:
+
+```
+策略: "部分结果 + 诚实告知"
+
+✅ "明天下午的安排是两点评审、四点半牙医。
+    至于AI大会的资料——抱歉,检索那边暂时没响应,
+    我先记下了,查到后告诉你。"
+
+❌ "抱歉,我无法完成您的请求。"
+```
+
+实现要点:
+- 每个 Agent 调用设超时(默认 5s)
+- 失败/超时的 task 不阻塞其他并行任务
+- 失败信息记录到事件日志,反思层可后续重试
+
+### 6.3 沉默过滤器
+
+不是每个 Agent 结果都要说给用户:
+
+```python
+def filter_agent_results(results: list[AgentResult]) -> list[AgentResult]:
+    """
+    过滤规则:
+    1. confidence < 0.5 → 不主动说,存入待确认区
+    2. 用户已经知道的信息(3轮对话内重复) → 不重复
+    3. 和当前话题无关的Agent自发洞察 → 暂存,等合适时机再说
+    """
+```
+
+设计理念: **沉默也是温柔的一部分** — Jarvis 知道什么时候该闭嘴。
+
+### 6.4 习惯学习
+
+从"记住"到"预测" — 基于时间维度的规则发现:
+
+```python
+class HabitPattern:
+    """
+    例如: 连续3个周五晚上用户都在查周末天气
+          → 生成规则: 每周五晚上主动准备周末天气摘要
+          → 存入 Profile,等待用户确认或自然验证
+    """
+    pattern_id: str
+    trigger: str          # "每周五 20:00"
+    action_template: str  # "查询周末天气并准备摘要"
+    evidence: list        # 支撑事件ID列表
+    confidence: float     # 0.3 起步,每次验证 +0.2
+    status: str           # observing → proposed → confirmed | dismissed
+```
+
+状态机:
+
+```
+observing ──(confidence > 0.6)──> proposed ──(用户确认)──> confirmed
+                                                              │
+                      dismissed <──(用户拒绝)──────────────────┘
+```
+
+### 6.5 主动性开关 (Proactivity Toggle)
+
+默认所有 Agent 在被动模式,用户授权后某 Agent 进入主动模式:
+
+```python
+class ProactivityToggle:
+    """
+    每个 Agent domain 一个独立开关
+    """
+    domain: str           # "calendar" | "message" | ...
+    enabled: bool         # 默认 False
+    level: str            # "silent"(仅监听) | "gentle"(温和提醒) | "active"(主动建议)
+    enabled_at: datetime
+    enabled_by: str       # 用户哪句话触发的授权
+```
+
+用户授权示例:
+- "以后帮我留意日历" → calendar 域设为 gentle
+- "有重要邮件马上告诉我" → message 域设为 active
+
+---
+
+## 7. 技术栈
+
+| 组件 | 选型 | 备注 |
+|------|------|------|
+| **核心 LLM** | DeepSeek (OpenAI 兼容 API) | 对话 + 推理 + Function Calling |
+| **轻量 LLM** | DeepSeek (同 API) | 意图分类、记忆提取、情绪识别 |
+| **后端框架** | FastAPI + SSE | 流式聊天 API、REST 端点 |
+| **编排引擎** | 内置 Function Calling | LLM 原生工具调用 (open_app / search_web / take_screenshot / clipboard / timer) |
+| **短期记忆** | 内存队列 (ShortTermMemory) | 最近40轮对话, 6000 token 预算截断 |
+| **长期记忆** | SQLite (LongTermMemory) | 结构化画像数据, 带衰减遗忘 |
+| **语音 TTS** | edge-tts (zh-CN-YunxiNeural) | 中文神经语音, rate +3% |
+| **语音 STT** | Web Speech API | 浏览器内置, 持续唤醒词检测 |
+| **桌面框架** | pywebview 6.x | 双窗口: 桌面宠物 (220x200 置顶无框) + 沉浸模式 (全屏无框) |
+| **桌面截图** | PIL ImageGrab | Base64编码, LLM多模态视觉识别 |
+| **剪贴板** | PowerShell (Get/Set-Clipboard) | 无窗口执行 |
+| **前端渲染** | Canvas 2D API | 粒子引擎 (宠物40粒 / 沉浸150粒) + 旋转光环 |
+| **配置管理** | Pydantic Settings + JSON | 环境变量 + RuntimeConfig (窗口位置持久化) |
+
+---
+
+## 8. 已实现功能 (2026-07-23)
+
+### 桌面应用
+- **双窗口架构**: pywebview 桌面宠物 (220×200 置顶无框) + 沉浸全屏模式
+- **系统托盘**: 显示/切换/退出, 窗口位置记忆
+- **快捷键**: Ctrl+M 语音输入, ESC 缩回宠物, 输入文字直接打字
+
+### 对话系统
+- **流式 SSE 聊天**: FastAPI + asyncio.Queue + ThreadPoolExecutor
+- **对话历史**: 最近40轮对话传 LLM, 6000 token 预算自动截断
+- **7个工具**: open_app / search_web / get_system_info / take_screenshot / read_clipboard / write_clipboard / set_timer
+- **截图识别**: PIL 截屏 → Base64 → DeepSeek 多模态描述
+- **剪贴板**: PowerShell 读写, 无窗口执行
+- **定时提醒**: 内存提醒列表 + 前端轮询 + 通知弹出 + 提示音
+
+### 记忆系统
+- **短期记忆**: 内存队列, 6000 token 预算
+- **长期记忆**: SQLite, 过期衰减 (90天半衰期), 三级阶段 (休眠/模糊/归档)
+- **情绪检测**: LLM 识别用户情绪, 注入系统提示词
+- **自动记忆提取**: 每轮对话后 LLM 提取关键信息
+
+### 语音
+- **唤醒词**: Web Speech API 持续识别 "Jarvis"/"贾维斯", 指数退避重试
+- **命令聆听**: 一键录音, 8秒超时, 自动识别
+- **TTS**: edge-tts zh-CN-YunxiNeural, 流式文字同步朗读
+
+### UI/UX
+- **聊天历史**: 可滚动消息气泡 (用户右/Jarvis左), 流式消息实时更新
+- **打字机动画**: 35ms/字渐显, TTS播放时加速到25ms
+- **通知队列**: 最多5条同步显示, 4种类型, 滑入动画+自动消失
+- **宠物文字输入**: 迷你输入栏, IDLE 状态按键自动弹出
+- **双击宠物**: 直接语音对话 (跳过唤醒词)
+- **整点报时**: 对齐整点, 轻提示音
+- **粒子引擎**: Canvas 2D, 宠物40粒 + 沉浸150粒, 旋转光环
+
+### 稳定性
+- **唤醒词指数退避**: 1.5^n × 1000ms + 随机抖动, 最大30秒, 成功重置
+- **分类错误处理**: not-allowed/network/no-speech/aborted 不同策略
+- **SSE 重试**: 最多2次重试 (1s/2s间隔)
+- **服务健康检查**: 每15秒 ping /api/health, 离线灰色状态点
+- **请求追踪**: 每个聊天流 request_id (8位UUID)
+
+### 文件结构
+```
+D:\贾维斯\
+├── run.bat                    # 一键启动
+├── DESIGN.md                  # 本文档
+├── jarvis/
+│   ├── __main__.py            # 入口, banner
+│   ├── server.py              # FastAPI, SSE, API端点
+│   ├── config.py              # Settings + RuntimeConfig
+│   ├── llm.py                 # DeepSeek 客户端, tool calling, 图像处理
+│   ├── persona.py             # 系统提示词, 情绪检测, 记忆提取
+│   ├── tts.py                 # edge-tts 语音合成
+│   ├── desktop.py             # pywebview 双窗口管理 + 系统托盘
+│   ├── tools.py               # 7个工具 (注册表 + 处理器)
+│   ├── memory/
+│   │   ├── short_term.py      # 短期记忆 (内存队列)
+│   │   ├── long_term.py       # 长期记忆 (SQLite)
+│   │   └── decay.py           # 衰减权重计算
+│   └── web/
+│       ├── index.html         # 初始页
+│       ├── pet.html           # 桌面宠物 (Canvas + 唤醒词 + 语音 + 通知)
+│       └── immersive.html     # 沉浸模式 (聊天气泡 + 打字机 + 粒子)
+└── jarvis_config.json         # 运行时配置 (窗口位置等)
+```
+
+## 9. 运行方式
+
+```bash
+# 方式1: 双击 run.bat
+# 方式2: 命令行
+python -m jarvis
+# 方式3: 指定端口
+JARVIS_PORT=8080 python -m jarvis
+```
+
+**环境变量 (.env)**:
+- `DEEPSEEK_API_KEY` — DeepSeek API 密钥 (必填)
+- `DEEPSEEK_BASE_URL` — API 地址 (默认 https://api.deepseek.com)
+- `DEEPSEEK_MODEL` — 模型名 (默认 deepseek-chat)
+- `JARVIS_PORT` — 服务端口 (默认 8004)
+- `JARVIS_HOST` — 监听地址 (默认 127.0.0.1)
+
+---
+
+## 10. 设计路线图 (原设计阶段)
+
+### Phase 1 — 单 Agent 贾维斯 (核心)
+
+**目标**: 一个能自然对话、有记忆的单 Agent 系统
+
+- [ ] 项目骨架搭建(目录结构、配置管理)
+- [ ] LangGraph 基础 StateGraph
+- [ ] Persona 层(系统提示词 + 对话管理)
+- [ ] 基础记忆层(短期 + 长期画像,含衰减)
+- [ ] CLI 交互界面
+- [ ] 对话测试和人格打磨
+
+### Phase 2 — 拆出第一个子 Agent
+
+**目标**: 验证多 Agent 架构
+
+- [ ] Agent 通信协议实现
+- [ ] 知识引擎 Agent(RAG + 搜索)
+- [ ] Intent Router + 基础路由
+- [ ] 多 Agent 编排(串行)
+- [ ] 结果聚合 → Persona 合成
+
+### Phase 3 — 多 Agent 并行
+
+**目标**: 完整的 Agent 池 + 并行能力
+
+- [ ] 日程 Agent
+- [ ] 消息 Agent
+- [ ] 行动 Agent
+- [ ] 并行执行 + 超时控制
+- [ ] 优雅降级
+- [ ] 情绪感知
+
+### Phase 4 — 反思和主动性
+
+**目标**: 从被动到主动
+
+- [ ] 反思引擎(定时分析)
+- [ ] Proactivity Toggle
+- [ ] 习惯发现(HabitPattern)
+- [ ] 主动提醒机制
+- [ ] 沉默过滤器
+
+### Phase 5 — 多模态和体验
+
+**目标**: 完整的贾维斯体验
+
+- [ ] 语音输入/输出(TTS/STT)
+- [ ] Elektron 桌面端
+- [ ] 视觉识别
+- [ ] 屏幕理解
+- [ ] 移动端 PWA
+
+---
+
+## 附录: 设计决策记录
+
+| 决策 | 选项 | 选择 | 理由 |
+|------|------|------|------|
+| 编排架构 | 层级 vs 黑板 vs 事件驱动 | 层级编排 | 功能强,LangGraph 原生适配,用户不感知多Agent |
+| Agent 框架 | LangGraph vs CrewAI vs AutoGen | LangGraph | 灵活性最高,状态管理好,支持并行 |
+| 主动性策略 | 默认主动 vs 默认被动 vs 开关控制 | Proactivity Toggle | 用户要求开始不主动,授权后主动 |
+| 人格风格 | 英式冷幽默 vs 温柔从容 | 温柔从容 | 用户偏好 |
+| 对话门面 | 统一 Persona vs Agent 各自回复 | 统一 Persona | 保证"像一个人说话" |
+| 记忆衰减 | 无衰减 vs 固定TTL vs 动态衰减 | 动态衰减 | 更自然,模拟人的遗忘曲线 |

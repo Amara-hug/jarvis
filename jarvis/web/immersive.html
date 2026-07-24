@@ -1,0 +1,1251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>J.A.R.V.I.S.</title>
+<style>
+  :root {
+    --holo: #00d4ff;
+    --holo-glow: rgba(0, 212, 255, 0.5);
+    --holo-dim: rgba(0, 212, 255, 0.2);
+    --bg: #050510;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: var(--bg);
+    overflow: hidden;
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    width: 100vw;
+    height: 100vh;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+
+  canvas#core {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 1;
+  }
+
+  /* Scanline overlay */
+  .scanlines {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 2;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0, 212, 255, 0.02) 2px,
+      rgba(0, 212, 255, 0.02) 4px
+    );
+  }
+  .scanlines::after {
+    content: '';
+    position: absolute;
+    top: -100%;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(180deg, transparent 0%, rgba(0,212,255,0.03) 50%, transparent 100%);
+    animation: scan 6s linear infinite;
+  }
+  @keyframes scan {
+    from { top: -100%; }
+    to { top: 100%; }
+  }
+
+  /* HUD elements */
+  .hud {
+    position: fixed;
+    z-index: 10;
+    pointer-events: none;
+    text-shadow: 0 0 10px var(--holo-glow), 0 0 30px var(--holo-dim);
+    color: var(--holo);
+  }
+
+  .hud-time {
+    top: 30px; left: 40px;
+    font-size: clamp(16px, 2vw, 22px);
+    font-weight: 300;
+    letter-spacing: 2px;
+    opacity: 0.8;
+  }
+  .hud-time .date { font-size: 0.55em; opacity: 0.6; display: block; }
+
+  .hud-status {
+    top: 30px; right: 40px;
+    text-align: right;
+    font-size: clamp(11px, 1.2vw, 13px);
+    opacity: 0.7;
+    line-height: 1.8;
+  }
+  .hud-status .dot {
+    display: inline-block;
+    width: 6px; height: 6px;
+    background: #00ff88;
+    border-radius: 50%;
+    margin-right: 4px;
+    box-shadow: 0 0 8px #00ff88;
+    animation: dotPulse 3s infinite;
+  }
+  @keyframes dotPulse {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  /* Voice toggle */
+  .voice-btn {
+    pointer-events: auto;
+    cursor: pointer;
+    background: none;
+    border: 1px solid var(--holo-dim);
+    color: var(--holo);
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    margin-left: 8px;
+    transition: all 0.3s;
+  }
+  .voice-btn:hover { border-color: var(--holo); box-shadow: 0 0 10px var(--holo-dim); }
+  .voice-btn.muted { opacity: 0.4; }
+
+  /* Chat history */
+  .chat-container {
+    position: fixed;
+    top: 100px;
+    bottom: 200px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(65vw, 800px);
+    z-index: 10;
+    overflow-y: auto;
+    scroll-behavior: smooth;
+    padding: 10px 0;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .chat-container::-webkit-scrollbar { display: none; }
+
+  .chat-msg {
+    margin: 14px 0;
+    padding: 12px 20px;
+    border-radius: 14px;
+    max-width: 85%;
+    animation: msgIn 0.35s ease-out;
+    word-wrap: break-word;
+    line-height: 1.7;
+    letter-spacing: 0.5px;
+  }
+  .chat-msg.user {
+    margin-left: auto;
+    background: rgba(0, 180, 220, 0.06);
+    border: 1px solid rgba(0,212,255,0.12);
+    color: rgba(0,200,240,0.8);
+    font-size: 14px;
+    text-align: right;
+    text-shadow: 0 0 6px var(--holo-dim);
+  }
+  .chat-msg.jarvis {
+    margin-right: auto;
+    color: var(--holo);
+    font-size: clamp(14px, 1.8vw, 17px);
+    text-shadow: 0 0 12px var(--holo-glow);
+    background: rgba(0, 20, 40, 0.4);
+    border: 1px solid rgba(0,212,255,0.08);
+  }
+  .chat-msg.jarvis.streaming {
+    border-color: var(--holo-dim);
+    box-shadow: 0 0 12px var(--holo-dim);
+  }
+  .chat-msg .msg-time {
+    font-size: 9px;
+    opacity: 0.35;
+    margin-top: 6px;
+    letter-spacing: 1px;
+  }
+  @keyframes msgIn { from { opacity:0; transform: translateY(12px); } to { opacity:1; transform: translateY(0); } }
+
+  /* Clear history button */
+  .clear-chat-btn {
+    position: fixed;
+    top: 30px;
+    right: 140px;
+    z-index: 20;
+    pointer-events: auto;
+    cursor: pointer;
+    background: none;
+    border: 1px solid var(--holo-dim);
+    color: var(--holo);
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 11px;
+    opacity: 0.3;
+    transition: all 0.3s;
+  }
+  .clear-chat-btn:hover { opacity: 0.7; border-color: var(--holo); }
+
+  /* Bottom hint */
+  .hud-hint {
+    position: fixed;
+    bottom: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    pointer-events: none;
+    font-size: clamp(12px, 1.4vw, 15px);
+    color: var(--holo);
+    opacity: 0.5;
+    letter-spacing: 2px;
+    transition: opacity 0.6s;
+  }
+  .hud-hint.pulse { animation: hintPulse 3s ease-in-out infinite; }
+  @keyframes hintPulse {
+    0%,100% { opacity: 0.3; }
+    50% { opacity: 0.7; }
+  }
+
+  /* Waveform bars */
+  .waveform {
+    position: fixed;
+    bottom: 40px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    pointer-events: none;
+    display: flex;
+    gap: 3px;
+    align-items: flex-end;
+    height: 30px;
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  .waveform.active { opacity: 0.6; }
+  .waveform .bar {
+    width: 3px;
+    background: var(--holo);
+    border-radius: 2px;
+    transition: height 0.08s;
+    box-shadow: 0 0 6px var(--holo-dim);
+  }
+
+  /* Text input */
+  .text-input-bar {
+    position: fixed;
+    bottom: 120px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    pointer-events: auto;
+    display: none;
+    align-items: center;
+    gap: 10px;
+  }
+  .text-input-bar.visible { display: flex; }
+  .text-input-bar input {
+    background: rgba(0,20,40,0.8);
+    border: 1px solid var(--holo-dim);
+    border-radius: 20px;
+    padding: 10px 20px;
+    color: var(--holo);
+    font-size: 15px;
+    width: 400px;
+    outline: none;
+    transition: border-color 0.3s;
+  }
+  .text-input-bar input:focus { border-color: var(--holo); box-shadow: 0 0 15px var(--holo-dim); }
+  .text-input-bar input::placeholder { color: rgba(0,212,255,0.3); }
+
+  /* Action buttons */
+  .action-area {
+    position: fixed;
+    bottom: 120px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: flex;
+    gap: 16px;
+    align-items: center;
+  }
+  .action-btn {
+    width: 48px; height: 48px;
+    border-radius: 50%;
+    border: 1px solid var(--holo-dim);
+    background: rgba(0, 20, 40, 0.7);
+    color: var(--holo);
+    font-size: 20px;
+    cursor: pointer;
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s;
+    backdrop-filter: blur(10px);
+  }
+  .action-btn:hover {
+    border-color: var(--holo);
+    box-shadow: 0 0 20px var(--holo-dim);
+    background: rgba(0, 40, 80, 0.8);
+  }
+  .action-btn .action-icon { pointer-events: none; }
+
+  .mic-activate.listening-active {
+    border-color: #e06060;
+    box-shadow: 0 0 20px rgba(224,96,96,0.4);
+    animation: micPulse 1.2s infinite;
+  }
+  @keyframes micPulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(224,96,96,0.4); }
+    50% { box-shadow: 0 0 0 16px rgba(224,96,96,0); }
+  }
+  .stop-btn {
+    border-color: #e06060;
+    color: #e06060;
+  }
+  .stop-btn:hover {
+    border-color: #ff4444;
+    box-shadow: 0 0 20px rgba(224,96,96,0.4);
+    background: rgba(60,10,10,0.8);
+  }
+  .keyboard-btn {
+    width: 38px; height: 38px;
+    font-size: 16px;
+    opacity: 0.5;
+  }
+  .keyboard-btn:hover { opacity: 0.9; }
+
+  /* Notifications */
+  .notification-stack {
+    position: fixed;
+    bottom: 60px;
+    right: 40px;
+    z-index: 30;
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .notification-card {
+    background: rgba(0, 20, 40, 0.92);
+    border: 1px solid var(--holo-dim);
+    border-radius: 8px;
+    padding: 10px 16px;
+    max-width: 340px;
+    color: var(--holo);
+    font-size: 13px;
+    animation: notifIn 0.3s ease-out;
+    transition: opacity 0.3s, transform 0.3s;
+    box-shadow: 0 0 15px rgba(0,212,255,0.1);
+    line-height: 1.4;
+    backdrop-filter: blur(10px);
+  }
+  .notification-card.info { border-left: 3px solid var(--holo); }
+  .notification-card.success { border-left: 3px solid #00ff88; }
+  .notification-card.warning { border-left: 3px solid #ffaa00; }
+  .notification-card.error { border-left: 3px solid #e06060; }
+  .notification-card.removing { opacity: 0; transform: translateX(40px); pointer-events: none; }
+  @keyframes notifIn { from { opacity:0; transform: translateX(40px); } to { opacity:1; transform: translateX(0); } }
+
+  /* Vignette */
+  .vignette {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 3;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 60%, rgba(5,5,16,0.6) 100%);
+  }
+</style>
+</head>
+<body>
+
+<canvas id="core"></canvas>
+<div class="scanlines"></div>
+<div class="vignette"></div>
+
+<div class="hud hud-time">
+  <span id="timeDisplay">00:00:00</span>
+  <span class="date" id="dateDisplay"></span>
+</div>
+
+<div class="hud hud-status">
+  <div><span class="dot"></span> J.A.R.V.I.S. 在线</div>
+  <div id="memoryStatus">画像: --</div>
+  <div id="uptimeDisplay">运行: 00:00:00</div>
+  <button class="voice-btn" id="voiceBtn" onclick="toggleVoice()">🔊</button>
+</div>
+
+<div class="chat-container" id="chatContainer">
+  <div class="chat-msg jarvis" id="initialGreeting">随时听候您的吩咐</div>
+</div>
+
+<button class="clear-chat-btn" id="clearChatBtn" title="清空对话" onclick="clearHistory()">清空</button>
+
+<div class="hud-hint pulse" id="hint">按 Ctrl+M 开始对话 · ESC 缩回桌面宠物</div>
+
+<!-- Floating action buttons -->
+<div class="action-area" id="actionArea">
+  <button class="action-btn mic-activate" id="btnMic" title="语音输入 (Ctrl+M)" onclick="toggleMic()">
+    <span class="action-icon">🎤</span>
+  </button>
+  <button class="action-btn stop-btn" id="btnStop" title="取消" onclick="cancelAction()" style="display:none;">
+    <span class="action-icon">⏹</span>
+  </button>
+  <button class="action-btn keyboard-btn" id="btnKeyboard" title="文字输入" onclick="toggleTextInput()">
+    <span class="action-icon">⌨</span>
+  </button>
+</div>
+
+<div class="waveform" id="waveform"></div>
+
+<div class="text-input-bar" id="textBar">
+  <input type="text" id="textInput" placeholder="输入消息，Enter 发送，Esc 关闭..." onkeydown="if(event.key==='Enter')sendText()">
+</div>
+
+<div class="notification-stack" id="notifStack"></div>
+
+<script>
+// ============================================================
+// J.A.R.V.I.S. Immersive Engine
+// ============================================================
+
+const canvas = document.getElementById('core');
+const ctx = canvas.getContext('2d');
+let W, H, cx, cy;
+
+// ── State Machine ──────────────────────────
+const STATE = { IDLE: 'idle', LISTENING: 'listening', THINKING: 'thinking', SPEAKING: 'speaking' };
+let currentState = STATE.IDLE;
+let t = 0;
+let globalAlpha = 1;
+
+// ── Particles ──────────────────────────────
+const MAX_PARTICLES = 150;
+let particles = [];
+
+function spawnParticle(forceBright) {
+  const angle = Math.random() * Math.PI * 2;
+  const dist = 80 + Math.random() * Math.max(W, H) * 0.5;
+  return {
+    x: cx + Math.cos(angle) * dist,
+    y: cy + Math.sin(angle) * dist,
+    vx: (Math.random() - 0.5) * 0.4,
+    vy: (Math.random() - 0.5) * 0.4 - 0.2,
+    size: 0.5 + Math.random() * 2,
+    alpha: forceBright ? 0.4 + Math.random() * 0.6 : 0.1 + Math.random() * 0.3,
+    life: Math.random(),
+    maxLife: 0.3 + Math.random() * 0.7,
+    hue: 190 + Math.random() * 20,
+  };
+}
+
+function initParticles() {
+  particles = [];
+  for (let i = 0; i < MAX_PARTICLES; i++) {
+    const p = spawnParticle(false);
+    p.life = Math.random(); // stagger initial life
+    particles.push(p);
+  }
+}
+
+// ── Resize ─────────────────────────────────
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  cx = W / 2;
+  cy = H / 2 - 60;
+}
+
+window.addEventListener('resize', () => {
+  resize();
+  initParticles();
+});
+
+// ── Draw Functions ─────────────────────────
+function drawBackground() {
+  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.7);
+  grad.addColorStop(0, '#0a1030');
+  grad.addColorStop(0.5, '#080c20');
+  grad.addColorStop(1, '#050510');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(0,180,220,0.03)';
+  ctx.lineWidth = 0.5;
+  const spacing = 60;
+  for (let x = spacing; x < W; x += spacing) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = spacing; y < H; y += spacing) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+}
+
+function drawCore() {
+  const speeds = { idle: [0.3, -0.45, 0.6], listening: [0.6, -0.9, 1.2], thinking: [1.2, -1.8, 2.4], speaking: [0.5, -0.7, 0.9] };
+  const alphas = { idle: [0.25, 0.4, 0.7], listening: [0.5, 0.7, 1.0], thinking: [0.6, 0.8, 1.0], speaking: [0.4, 0.6, 0.9] };
+  const radii = { idle: [110, 78, 48], listening: [130, 95, 55], thinking: [120, 85, 50], speaking: [115, 82, 50] };
+
+  const s = speeds[currentState] || speeds.idle;
+  const a = alphas[currentState] || alphas.idle;
+  const r = radii[currentState] || radii.idle;
+
+  // Glow
+  const glowSize = currentState === STATE.LISTENING ? 50 : currentState === STATE.THINKING ? 40 : 30;
+  const glowAlpha = 0.08 + Math.sin(t * 0.02) * 0.03;
+  const glow = ctx.createRadialGradient(cx, cy, 20, cx, cy, glowSize + 80);
+  glow.addColorStop(0, `rgba(0,212,255,${glowAlpha + 0.05})`);
+  glow.addColorStop(1, 'rgba(0,212,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(cx - 200, cy - 200, 400, 400);
+
+  // Rings
+  for (let i = 0; i < 3; i++) {
+    const angle = t * s[i] * 0.01;
+    const arcLen = currentState === STATE.THINKING ? Math.PI * 1.7 : Math.PI * 1.5;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle * (i === 1 ? -1 : 1));
+
+    ctx.strokeStyle = `rgba(0,200,240,${a[i]})`;
+    ctx.lineWidth = 1.2 + i * 0.6;
+    ctx.shadowColor = `rgba(0,212,255,${a[i] * 0.8})`;
+    ctx.shadowBlur = 8 + i * 4;
+
+    ctx.beginPath();
+    ctx.arc(0, 0, r[i], -arcLen / 2, arcLen / 2);
+    ctx.stroke();
+
+    // Small bright dot at arc tip
+    const tipX = Math.cos(arcLen / 2) * r[i];
+    const tipY = Math.sin(arcLen / 2) * r[i];
+    ctx.fillStyle = `rgba(180,240,255,${a[i] + 0.2})`;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 2 + i, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // Center dot
+  const dotAlpha = 0.5 + Math.sin(t * 0.03) * 0.3;
+  ctx.fillStyle = `rgba(200,240,255,${dotAlpha})`;
+  ctx.shadowColor = 'rgba(0,212,255,0.8)';
+  ctx.shadowBlur = 15;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    p.life += 0.0003;
+    if (p.life >= p.maxLife) {
+      // Respawn
+      Object.assign(p, spawnParticle(currentState === STATE.LISTENING || currentState === STATE.SPEAKING));
+      p.life = 0;
+    }
+
+    const progress = p.life / p.maxLife;
+    const fade = progress < 0.2 ? progress / 0.2 : progress > 0.7 ? (1 - progress) / 0.3 : 1;
+
+    if (currentState === STATE.LISTENING) {
+      // Converge toward core
+      const dx = cx - p.x;
+      const dy = cy - p.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
+      const force = 2.5 / dist;
+      p.vx += dx / dist * force * 0.02;
+      p.vy += dy / dist * force * 0.02;
+      p.vx *= 0.98;
+      p.vy *= 0.98;
+    } else if (currentState === STATE.THINKING) {
+      // Orbit around core
+      const dx = cx - p.x;
+      const dy = cy - p.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
+      const orbitForce = 0.03;
+      p.vx += (-dy / dist) * orbitForce;
+      p.vy += (dx / dist) * orbitForce;
+      p.vx *= 0.995;
+      p.vy *= 0.995;
+    } else if (currentState === STATE.SPEAKING) {
+      // Pulse outward
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
+      p.vx += dx / dist * 0.015;
+      p.vy += dy / dist * 0.015;
+      p.vx *= 0.995;
+      p.vy *= 0.995;
+    }
+
+    p.x += p.vx;
+    p.y += p.vy;
+
+    // Keep within bounds
+    if (p.x < -50) p.x = W + 50;
+    if (p.x > W + 50) p.x = -50;
+    if (p.y < -50) p.y = H + 50;
+    if (p.y > H + 50) p.y = -50;
+
+    ctx.fillStyle = `hsla(${p.hue}, 80%, 70%, ${p.alpha * fade * globalAlpha})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// ── Waveform ───────────────────────────────
+const waveformBars = [];
+function initWaveform() {
+  const container = document.getElementById('waveform');
+  container.innerHTML = '';
+  waveformBars.length = 0;
+  for (let i = 0; i < 40; i++) {
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    bar.style.height = '3px';
+    container.appendChild(bar);
+    waveformBars.push(bar);
+  }
+}
+
+function animateWaveform(active) {
+  const wf = document.getElementById('waveform');
+  if (active) {
+    wf.classList.add('active');
+  } else {
+    wf.classList.remove('active');
+  }
+}
+
+let waveformInterval = null;
+function startWaveform() {
+  animateWaveform(true);
+  if (waveformInterval) return;
+  waveformInterval = setInterval(() => {
+    waveformBars.forEach((bar, i) => {
+      const h = currentState === STATE.LISTENING
+        ? 3 + Math.random() * 25 * Math.sin(i * 0.3 + Date.now() * 0.005)
+        : 3 + Math.abs(Math.sin(i * 0.4 + Date.now() * 0.003)) * 18;
+      bar.style.height = h + 'px';
+    });
+  }, 60);
+}
+
+function stopWaveform() {
+  animateWaveform(false);
+  if (waveformInterval) {
+    clearInterval(waveformInterval);
+    waveformInterval = null;
+  }
+  waveformBars.forEach(b => b.style.height = '3px');
+}
+
+// ── HUD Update ─────────────────────────────
+function updateClock() {
+  const now = new Date();
+  document.getElementById('timeDisplay').textContent =
+    now.toLocaleTimeString('zh-CN', { hour12: false });
+  document.getElementById('dateDisplay').textContent =
+    `${now.getFullYear()}年${now.getMonth()+1}月${now.getDate()}日 ${['周日','周一','周二','周三','周四','周五','周六'][now.getDay()]}`;
+}
+
+function updateUptime() {
+  const elapsed = Math.floor((Date.now() - startTime) / 1000);
+  const h = String(Math.floor(elapsed / 3600)).padStart(2, '0');
+  const m = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
+  const s = String(elapsed % 60).padStart(2, '0');
+  document.getElementById('uptimeDisplay').textContent = `运行: ${h}:${m}:${s}`;
+}
+
+async function updateMemoryStatus() {
+  try {
+    const resp = await fetch('/api/profile');
+    const data = await resp.json();
+    document.getElementById('memoryStatus').textContent = `画像: ${data.count}条`;
+  } catch(e) {}
+}
+
+// ── State Management ───────────────────────
+let currentStreamingBubble = null;
+
+function setState(newState) {
+  currentState = newState;
+  const hint = document.getElementById('hint');
+  const btnMic = document.getElementById('btnMic');
+  const btnStop = document.getElementById('btnStop');
+  const btnKeyboard = document.getElementById('btnKeyboard');
+  const initialGreeting = document.getElementById('initialGreeting');
+
+  hint.classList.remove('pulse');
+
+  switch (newState) {
+    case STATE.IDLE:
+      stopWaveform();
+      hint.textContent = '按 Ctrl+M 开始对话 · ESC 缩回桌面宠物';
+      hint.classList.add('pulse');
+      btnMic.style.display = 'flex';
+      btnMic.classList.remove('listening-active');
+      btnStop.style.display = 'none';
+      btnKeyboard.style.display = 'flex';
+      currentStreamingBubble = null;
+      break;
+    case STATE.LISTENING:
+      startWaveform();
+      hint.textContent = '正在聆听... 点击 ⏹ 取消';
+      btnMic.classList.add('listening-active');
+      btnStop.style.display = 'flex';
+      btnKeyboard.style.display = 'none';
+      break;
+    case STATE.THINKING:
+      stopWaveform();
+      hint.textContent = '思考中... 点击 ⏹ 取消';
+      btnMic.style.display = 'none';
+      btnStop.style.display = 'flex';
+      btnKeyboard.style.display = 'none';
+      break;
+    case STATE.SPEAKING:
+      startWaveform();
+      hint.textContent = '';
+      btnMic.style.display = 'none';
+      btnStop.style.display = 'flex';
+      btnKeyboard.style.display = 'none';
+      break;
+  }
+}
+
+function scrollChatToBottom() {
+  const container = document.getElementById('chatContainer');
+  if (container) container.scrollTop = container.scrollHeight;
+}
+
+function createChatBubble(role) {
+  const container = document.getElementById('chatContainer');
+  // Remove initial greeting on first real message
+  const greeting = document.getElementById('initialGreeting');
+  if (greeting) greeting.remove();
+
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-msg ' + role;
+
+  const time = document.createElement('div');
+  time.className = 'msg-time';
+  const now = new Date();
+  time.textContent = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  bubble.appendChild(time);
+
+  container.appendChild(bubble);
+  scrollChatToBottom();
+  return bubble;
+}
+
+function clearHistory() {
+  const container = document.getElementById('chatContainer');
+  container.innerHTML = '<div class="chat-msg jarvis" id="initialGreeting">已清空对话</div>';
+  lastResponse = '';
+  lastUserMsg = '';
+  currentStreamingBubble = null;
+  try { fetch('/api/memory', { method: 'DELETE' }); } catch (e) {}
+  showNotification('对话历史已清空', 'info', 2000);
+}
+
+// ── Voice ───────────────────────────────────
+let voiceEnabled = true;
+let isListening = false;
+let recognition = null;
+let lastResponse = '';
+let lastUserMsg = '';
+
+// ── Server Health ────────────────────────────
+let serverOnline = true;
+
+async function checkServerHealth() {
+  try {
+    const resp = await fetch('/api/health', { signal: AbortSignal.timeout(5000) });
+    serverOnline = resp.ok;
+  } catch (e) {
+    serverOnline = false;
+  }
+  const dot = document.querySelector('.hud-status .dot');
+  if (dot) {
+    if (!serverOnline) {
+      dot.style.background = '#888';
+      dot.style.boxShadow = '0 0 4px #888';
+    } else {
+      dot.style.background = '#00ff88';
+      dot.style.boxShadow = '0 0 8px #00ff88';
+    }
+  }
+}
+
+function initRecognition() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) return null;
+  const rec = new SpeechRecognition();
+  rec.lang = 'zh-CN';
+  rec.interimResults = false;
+  rec.continuous = false;
+  rec.maxAlternatives = 1;
+
+  rec.onresult = (event) => {
+    const text = event.results[0][0].transcript.trim();
+    if (text) {
+      stopListening();
+      processUserInput(text);
+    }
+  };
+
+  rec.onerror = (event) => {
+    stopListening();
+    switch (event.error) {
+      case 'not-allowed':
+        showNotification('麦克风权限被拒绝，请在浏览器设置中允许', 'error', 6000);
+        break;
+      case 'network':
+        showNotification('网络错误，语音识别不可用', 'error', 4000);
+        break;
+      case 'no-speech':
+        // Silent — just return to idle
+        break;
+      case 'aborted':
+        // Normal abort — no notification
+        break;
+      default:
+        showNotification('语音识别错误: ' + event.error, 'warning', 3000);
+    }
+    if (event.error !== 'aborted') {
+      setState(STATE.IDLE);
+    }
+  };
+
+  rec.onend = () => {
+    if (isListening) stopListening();
+  };
+
+  return rec;
+}
+
+function toggleMic() {
+  if (isListening) {
+    stopListening();
+    return;
+  }
+  if (currentState === STATE.THINKING || currentState === STATE.SPEAKING) return;
+
+  if (!recognition) {
+    recognition = initRecognition();
+    if (!recognition) {
+      // Fallback: show text input
+      document.getElementById('textBar').classList.add('visible');
+      document.getElementById('textInput').focus();
+      return;
+    }
+  }
+
+  try {
+    recognition.start();
+    isListening = true;
+    setState(STATE.LISTENING);
+  } catch(e) {
+    console.error('Mic error:', e);
+  }
+}
+
+function stopListening() {
+  isListening = false;
+  try { recognition && recognition.stop(); } catch(e) {}
+  if (currentState === STATE.LISTENING) setState(STATE.IDLE);
+}
+
+// Audio element for TTS playback
+const ttsAudio = new Audio();
+
+function toggleVoice() {
+  voiceEnabled = !voiceEnabled;
+  const btn = document.getElementById('voiceBtn');
+  if (voiceEnabled) {
+    btn.textContent = '🔊';
+    btn.classList.remove('muted');
+  } else {
+    btn.textContent = '🔇';
+    btn.classList.add('muted');
+    ttsAudio.pause();
+    ttsAudio.src = '';
+  }
+}
+
+async function speakText(text, onEnd) {
+  if (!voiceEnabled || !text) { if (onEnd) onEnd(); return; }
+
+  // Clean markdown
+  let clean = text
+    .replace(/[*_~`#>#]/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\n{2,}/g, '。')
+    .replace(/\n/g, '，')
+    .trim();
+
+  if (!clean) { if (onEnd) onEnd(); return; }
+
+  try {
+    const resp = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: clean }),
+    });
+
+    if (!resp.ok) throw new Error('TTS failed');
+
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+
+    ttsAudio.src = url;
+    ttsAudio.onended = () => {
+      URL.revokeObjectURL(url);
+      if (onEnd) onEnd();
+    };
+    ttsAudio.onerror = () => {
+      URL.revokeObjectURL(url);
+      if (onEnd) onEnd();
+    };
+    await ttsAudio.play();
+  } catch (e) {
+    console.error('TTS error:', e);
+    if (onEnd) onEnd();
+  }
+}
+
+// ── Typewriter ─────────────────────────
+let typewriterBuffer = '';
+let typewriterTarget = '';
+let typewriterTimer = null;
+
+function startTypewriter(bubble) {
+  typewriterBuffer = '';
+  typewriterTarget = '';
+  if (typewriterTimer) { clearTimeout(typewriterTimer); typewriterTimer = null; }
+}
+
+function updateTypewriter(fullText, bubble) {
+  typewriterTarget = fullText;
+  if (!typewriterTimer) typewriterTick(bubble);
+}
+
+function typewriterTick(bubble) {
+  if (typewriterBuffer.length < typewriterTarget.length) {
+    typewriterBuffer = typewriterTarget.slice(0, typewriterBuffer.length + 1);
+    if (bubble) {
+      const time = bubble.querySelector('.msg-time');
+      bubble.childNodes.forEach(n => { if (n.nodeType === 3) n.remove(); });
+      // Insert text before the time div
+      const textNode = document.createTextNode(typewriterBuffer);
+      if (time) bubble.insertBefore(textNode, time);
+      else bubble.appendChild(textNode);
+    }
+    scrollChatToBottom();
+    const speed = currentState === STATE.SPEAKING ? 25 : 35;
+    typewriterTimer = setTimeout(() => typewriterTick(bubble), speed);
+  } else {
+    typewriterTimer = null;
+  }
+}
+
+function finishTypewriter(bubble) {
+  if (typewriterTimer) { clearTimeout(typewriterTimer); typewriterTimer = null; }
+  if (bubble && typewriterTarget) {
+    const time = bubble.querySelector('.msg-time');
+    bubble.childNodes.forEach(n => { if (n.nodeType === 3) n.remove(); });
+    const textNode = document.createTextNode(typewriterTarget);
+    if (time) bubble.insertBefore(textNode, time);
+    else bubble.appendChild(textNode);
+    typewriterBuffer = typewriterTarget;
+    scrollChatToBottom();
+  }
+}
+
+// ── SSE Chat ────────────────────────────────
+async function processUserInput(text) {
+  lastUserMsg = text;
+  setState(STATE.THINKING);
+
+  // Create user message bubble
+  const userBubble = createChatBubble('user');
+  userBubble.childNodes.forEach(n => { if (n.nodeType === 3) n.remove(); });
+  const userTime = userBubble.querySelector('.msg-time');
+  const userTextNode = document.createTextNode(text);
+  if (userTime) userBubble.insertBefore(userTextNode, userTime);
+  else userBubble.appendChild(userTextNode);
+
+  // Create Jarvis streaming bubble
+  const jarvisBubble = createChatBubble('jarvis');
+  jarvisBubble.classList.add('streaming');
+  currentStreamingBubble = jarvisBubble;
+  startTypewriter(jarvisBubble);
+
+  let fullText = '';
+  let startedSpeaking = false;
+  let lastError = null;
+  const maxRetries = 2;
+  const retryDelays = [1000, 2000];
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt > 0) {
+      showNotification('正在重试... (' + attempt + '/' + maxRetries + ')', 'warning', 2000);
+      await new Promise(r => setTimeout(r, retryDelays[attempt - 1]));
+    }
+
+    try {
+      const resp = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text }),
+      });
+
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        let currentEvent = '';
+        for (const line of lines) {
+          if (line.startsWith('event: ')) {
+            currentEvent = line.slice(7).trim();
+          } else if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6));
+              if (currentEvent === 'text') {
+                if (!startedSpeaking) {
+                  setState(STATE.SPEAKING);
+                  startedSpeaking = true;
+                }
+                fullText += data.text;
+                updateTypewriter(fullText, jarvisBubble);
+              } else if (currentEvent === 'memory' && data.extractions) {
+                showNotification('已记住: ' + data.extractions.map(e => e.key).join('、'), 'success', 3000);
+                updateMemoryStatus();
+              } else if (currentEvent === 'error') {
+                fullText = '抱歉，出了点问题: ' + data.message;
+                showNotification(data.message, 'error', 4000);
+              }
+            } catch(parseErr) {}
+          }
+        }
+      }
+
+      lastResponse = fullText;
+      if (!fullText) fullText = '（未收到回复）';
+      finishTypewriter(jarvisBubble);
+
+      // Success — exit retry loop
+      jarvisBubble.classList.remove('streaming');
+      currentStreamingBubble = null;
+
+      const finalTextNode = jarvisBubble.childNodes.length <= 1 ? document.createTextNode(fullText) : null;
+      if (finalTextNode) {
+        const time = jarvisBubble.querySelector('.msg-time');
+        if (time) jarvisBubble.insertBefore(finalTextNode, time);
+        else jarvisBubble.appendChild(finalTextNode);
+      }
+
+      speakText(fullText, () => {
+        setState(STATE.IDLE);
+        updateMemoryStatus();
+        if (voiceEnabled) {
+          setTimeout(() => toggleMic(), 500);
+        }
+      });
+      return;
+
+    } catch (e) {
+      lastError = e;
+      console.error(`Chat error (attempt ${attempt + 1}/${maxRetries + 1}):`, e);
+      if (attempt < maxRetries) continue;
+    }
+  }
+
+  // All retries exhausted
+  console.error('Chat failed after retries:', lastError);
+  fullText = '抱歉，无法连接。请确认服务已启动。';
+  finishTypewriter(jarvisBubble);
+  showNotification('连接失败，请检查服务是否运行', 'error', 5000);
+
+  jarvisBubble.classList.remove('streaming');
+  currentStreamingBubble = null;
+
+  const finalTextNode = jarvisBubble.childNodes.length <= 1 ? document.createTextNode(fullText) : null;
+  if (finalTextNode) {
+    const time = jarvisBubble.querySelector('.msg-time');
+    if (time) jarvisBubble.insertBefore(finalTextNode, time);
+    else jarvisBubble.appendChild(finalTextNode);
+  }
+}
+
+// ── Cancel / Stop Actions ───────────────────
+function cancelAction() {
+  if (currentState === STATE.LISTENING) {
+    stopListening();
+    setState(STATE.IDLE);
+  } else if (currentState === STATE.THINKING) {
+    setState(STATE.IDLE);
+    showNotification('已取消', 'warning', 2000);
+  } else if (currentState === STATE.SPEAKING) {
+    ttsAudio.pause();
+    ttsAudio.src = '';
+    speechSynthesis.cancel();
+    finishTypewriter(currentStreamingBubble);
+    if (currentStreamingBubble) currentStreamingBubble.classList.remove('streaming');
+    currentStreamingBubble = null;
+    setState(STATE.IDLE);
+    showNotification('已停止', 'warning', 2000);
+  }
+}
+
+// ── Text Input ──────────────────────────────
+function toggleTextInput() {
+  const bar = document.getElementById('textBar');
+  const input = document.getElementById('textInput');
+  if (bar.classList.contains('visible')) {
+    bar.classList.remove('visible');
+  } else {
+    bar.classList.add('visible');
+    input.focus();
+  }
+}
+
+function sendText() {
+  const input = document.getElementById('textInput');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  document.getElementById('textBar').classList.remove('visible');
+  stopListening();
+  processUserInput(text);
+}
+
+// Typing in IDLE auto-shows text input
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && (e.code === 'Space' || e.code === 'KeyM')) {
+    e.preventDefault();
+    toggleMic();
+    return;
+  }
+
+  if (e.key === 'Escape') {
+    // Close text input if open, else switch to pet mode
+    const bar = document.getElementById('textBar');
+    if (bar.classList.contains('visible')) {
+      bar.classList.remove('visible');
+      document.getElementById('textInput').value = '';
+    } else {
+      try { window.pywebview.api.switch_to_pet(); } catch(ex) {
+        try { window.pywebview.api.hide_window(); } catch(ex2) {}
+      }
+    }
+    return;
+  }
+
+  // Typing in IDLE shows text input
+  if (currentState === STATE.IDLE && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    const bar = document.getElementById('textBar');
+    const input = document.getElementById('textInput');
+    bar.classList.add('visible');
+    input.focus();
+    input.value = e.key;
+  }
+});
+
+// ── No more accidental click-to-listen ──────
+// Mic activation is now only via:
+//   1. 🎤 button click
+//   2. Ctrl+M keyboard shortcut
+
+// ── Notifications ────────────────────────
+const MAX_NOTIFICATIONS = 5;
+let notifIdCounter = 0;
+
+function showNotification(msg, type = 'info', duration = 4000) {
+  const id = ++notifIdCounter;
+  const stack = document.getElementById('notifStack');
+  if (!stack) return;
+
+  while (stack.children.length >= MAX_NOTIFICATIONS) {
+    const oldest = stack.lastChild;
+    if (oldest && oldest.dataset.notifId) {
+      removeNotification(parseInt(oldest.dataset.notifId));
+    } else { break; }
+  }
+
+  const card = document.createElement('div');
+  card.className = 'notification-card ' + type;
+  card.dataset.notifId = id;
+  card.textContent = msg;
+  stack.appendChild(card);
+
+  const timer = setTimeout(() => removeNotification(id), duration);
+  card._timer = timer;
+  return id;
+}
+
+function removeNotification(id) {
+  const card = document.querySelector('#notifStack [data-notif-id="' + id + '"]');
+  if (!card) return;
+  clearTimeout(card._timer);
+  card.classList.add('removing');
+  setTimeout(() => { if (card.parentNode) card.remove(); }, 300);
+}
+
+// Backward compatibility
+function showToast(msg) { showNotification(msg, 'info', 2500); }
+
+// ── Render Loop ─────────────────────────────
+function render() {
+  t++;
+  if (t > 100000) t = 0;
+  resize();
+  drawBackground();
+  drawGrid();
+  drawParticles();
+  drawCore();
+  requestAnimationFrame(render);
+}
+
+// ── Init ────────────────────────────────────
+const startTime = Date.now();
+resize();
+initParticles();
+initWaveform();
+updateClock();
+updateUptime();
+updateMemoryStatus();
+setInterval(updateClock, 1000);
+setInterval(updateUptime, 1000);
+setInterval(updateMemoryStatus, 30000);
+checkServerHealth();
+setInterval(checkServerHealth, 15000);
+render();
+
+</script>
+</body>
+</html>

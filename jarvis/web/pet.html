@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>J.A.R.V.I.S. Pet</title>
+<style>
+  :root {
+    --holo: #00d4ff;
+    --holo-glow: rgba(0, 212, 255, 0.5);
+    --holo-dim: rgba(0, 212, 255, 0.2);
+    --bg: #050510;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: var(--bg);
+    overflow: hidden;
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    width: 100vw;
+    height: 100vh;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+    -webkit-app-region: drag;
+  }
+
+  canvas#petCore {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 1;
+  }
+
+  .wake-flash {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 5;
+    pointer-events: none;
+    background: radial-gradient(circle at center, rgba(0,212,255,0.4), transparent 70%);
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .wake-flash.active { opacity: 1; }
+
+  .pet-hud {
+    position: fixed;
+    z-index: 10;
+    pointer-events: none;
+    font-size: 10px;
+    color: var(--holo);
+    opacity: 0.7;
+    text-shadow: 0 0 6px var(--holo-glow);
+  }
+  .pet-hud .time {
+    position: fixed;
+    top: 6px;
+    left: 10px;
+    letter-spacing: 1px;
+  }
+  .pet-hud .status-dot {
+    position: fixed;
+    top: 8px;
+    right: 10px;
+    width: 5px; height: 5px;
+    background: #00ff88;
+    border-radius: 50%;
+    box-shadow: 0 0 6px #00ff88;
+    transition: background 0.3s, box-shadow 0.3s;
+  }
+  .status-dot.waking {
+    background: #fff;
+    box-shadow: 0 0 12px #fff;
+  }
+  .status-dot.listening {
+    background: #e06060;
+    box-shadow: 0 0 8px #e06060;
+    animation: dotPulseFast 0.6s infinite;
+  }
+  .status-dot.thinking {
+    background: #00d4ff;
+    box-shadow: 0 0 8px #00d4ff;
+    animation: dotPulseFast 0.3s infinite;
+  }
+  .status-dot.speaking {
+    background: #00d4ff;
+    box-shadow: 0 0 10px #00d4ff;
+  }
+  .status-dot.error {
+    background: #888;
+    box-shadow: 0 0 4px #888;
+  }
+  @keyframes dotPulseFast {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.2; }
+  }
+
+  .pet-text-overlay {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    pointer-events: none;
+    font-size: 9px;
+    color: var(--holo);
+    max-width: 180px;
+    text-align: center;
+    opacity: 0;
+    transition: opacity 0.3s;
+    text-shadow: 0 0 6px var(--holo-glow);
+    line-height: 1.4;
+  }
+  .pet-text-overlay.visible { opacity: 0.8; }
+
+  .pet-buttons {
+    position: fixed;
+    z-index: 20;
+    bottom: 4px;
+    right: 4px;
+    display: flex;
+    gap: 3px;
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  body:hover .pet-buttons { opacity: 0.8; }
+
+  .pet-btn {
+    -webkit-app-region: no-drag;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    border: 1px solid rgba(0,212,255,0.25);
+    background: rgba(0,20,40,0.5);
+    color: var(--holo);
+    font-size: 9px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s;
+    line-height: 1;
+    padding: 0;
+  }
+  .pet-btn:hover {
+    border-color: var(--holo);
+    box-shadow: 0 0 8px var(--holo-dim);
+    background: rgba(0,40,80,0.7);
+    opacity: 1;
+  }
+
+  .pet-context-menu {
+    position: fixed;
+    z-index: 50;
+    background: rgba(0,16,32,0.95);
+    border: 1px solid var(--holo-dim);
+    border-radius: 6px;
+    padding: 4px 0;
+    min-width: 120px;
+    display: none;
+    font-size: 11px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+  }
+  .pet-context-menu .menu-item {
+    padding: 6px 14px;
+    cursor: pointer;
+    color: var(--holo);
+    -webkit-app-region: no-drag;
+    transition: background 0.2s;
+  }
+  .pet-context-menu .menu-item:hover { background: rgba(0,40,80,0.8); }
+
+  /* Notifications */
+  .pet-notif-stack {
+    position: fixed;
+    top: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    pointer-events: none;
+  }
+  .pet-notif-item {
+    font-size: 9px;
+    color: var(--holo);
+    background: rgba(0,20,40,0.9);
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--holo-dim);
+    animation: notifIn 0.3s ease-out;
+    text-align: center;
+    max-width: 180px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pet-notif-item.removing { opacity: 0; transform: translateY(-8px); transition: opacity 0.25s, transform 0.25s; }
+  .pet-notif-badge {
+    position: fixed;
+    top: 4px;
+    right: 22px;
+    z-index: 25;
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: #e06060;
+    color: #fff;
+    font-size: 8px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    font-weight: bold;
+  }
+  .pet-notif-badge.show { display: flex; }
+  @keyframes notifIn { from { opacity:0; transform: translateY(-8px); } to { opacity:1; transform: translateY(0); } }
+
+  /* Text input */
+  .pet-input-bar {
+    position: fixed;
+    bottom: 38px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 22;
+    pointer-events: auto;
+    display: none;
+  }
+  .pet-input-bar.visible { display: flex; }
+  .pet-input-bar input {
+    background: rgba(0,20,40,0.92);
+    border: 1px solid var(--holo-dim);
+    border-radius: 10px;
+    padding: 5px 10px;
+    color: var(--holo);
+    font-size: 10px;
+    width: 155px;
+    outline: none;
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    -webkit-app-region: no-drag;
+  }
+  .pet-input-bar input:focus { border-color: var(--holo); box-shadow: 0 0 7px var(--holo-dim); }
+</style>
+</head>
+<body>
+
+<canvas id="petCore"></canvas>
+<div class="wake-flash" id="wakeFlash"></div>
+
+<div class="pet-hud">
+  <div class="time" id="petTime">00:00</div>
+  <div class="status-dot" id="petStatusDot" title="就绪"></div>
+</div>
+
+<div class="pet-text-overlay" id="petTextOverlay"></div>
+<div class="pet-notif-stack" id="petNotifStack"></div>
+<div class="pet-notif-badge" id="petNotifBadge">0</div>
+
+<div class="pet-buttons" id="petButtons">
+  <button class="pet-btn" id="btnExpand" title="展开完整界面" onclick="expandToImmersive()">+</button>
+  <button class="pet-btn" id="btnExit" title="退出" onclick="exitApp()">x</button>
+</div>
+
+<div class="pet-input-bar" id="petInputBar">
+  <input type="text" id="petTextInput" placeholder="输入后按 Enter...">
+</div>
+
+<div class="pet-context-menu" id="ctxMenu">
+  <div class="menu-item" onclick="expandToImmersive()">展开完整界面</div>
+  <div class="menu-item" onclick="exitApp()">退出 Jarvis</div>
+</div>
+
+<script>
+// ============================================================
+// J.A.R.V.I.S. Pet Engine
+// ============================================================
+
+const canvas = document.getElementById('petCore');
+const ctx = canvas.getContext('2d');
+let W, H, cx, cy;
+
+// ── State Machine ──────────────────────────
+const STATE = { IDLE: 'idle', WAKING: 'waking', LISTENING: 'listening', THINKING: 'thinking', SPEAKING: 'speaking' };
+let currentState = STATE.IDLE;
+let t = 0;
+
+// ── Particles ──────────────────────────────
+const MAX_PARTICLES = 40;
+let particles = [];
+
+function spawnParticle(bright) {
+  const angle = Math.random() * Math.PI * 2;
+  const dist = 20 + Math.random() * 70;
+  return {
+    x: cx + Math.cos(angle) * dist,
+    y: cy + Math.sin(angle) * dist,
+    vx: (Math.random() - 0.5) * 0.3,
+    vy: (Math.random() - 0.5) * 0.3 - 0.1,
+    size: 0.3 + Math.random() * 1.2,
+    alpha: bright ? 0.4 + Math.random() * 0.5 : 0.1 + Math.random() * 0.25,
+    life: Math.random(),
+    maxLife: 0.3 + Math.random() * 0.7,
+    hue: 190 + Math.random() * 20,
+  };
+}
+
+function initParticles() {
+  particles = [];
+  for (let i = 0; i < MAX_PARTICLES; i++) {
+    const p = spawnParticle(false);
+    p.life = Math.random();
+    particles.push(p);
+  }
+}
+
+// ── Resize ─────────────────────────────────
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  cx = W / 2;
+  cy = H / 2;
+}
+
+window.addEventListener('resize', () => {
+  resize();
+  initParticles();
+});
+
+// ── Draw Core Ring ─────────────────────────
+function drawCore() {
+  const speeds = { idle: 0.3, waking: 1.5, listening: 0.8, thinking: 2.0, speaking: 0.6 };
+  const alphas = { idle: 0.5, waking: 1.0, listening: 0.8, thinking: 1.0, speaking: 0.7 };
+  const radii = { idle: 28, waking: 35, listening: 32, thinking: 30, speaking: 30 };
+
+  const speed = speeds[currentState] || speeds.idle;
+  const alpha = alphas[currentState] || alphas.idle;
+  const radius = radii[currentState] || radii.idle;
+
+  // Central glow
+  const glowAlpha = 0.06 + Math.sin(t * 0.03) * 0.04;
+  const glowSize = currentState === STATE.WAKING ? 40 : currentState === STATE.LISTENING ? 30 : 25;
+  const glow = ctx.createRadialGradient(cx, cy, 5, cx, cy, glowSize + 50);
+  glow.addColorStop(0, `rgba(0,212,255,${glowAlpha + 0.06})`);
+  glow.addColorStop(1, 'rgba(0,212,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(cx - 100, cy - 100, 200, 200);
+
+  // Ring
+  const angle = t * speed * 0.01;
+  const arcLen = Math.PI * 1.4;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+
+  ctx.strokeStyle = `rgba(0,200,240,${alpha})`;
+  ctx.lineWidth = 1.2;
+  ctx.shadowColor = `rgba(0,212,255,${alpha * 0.8})`;
+  ctx.shadowBlur = 10;
+
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, -arcLen / 2, arcLen / 2);
+  ctx.stroke();
+
+  // Tip dot
+  const tipX = Math.cos(arcLen / 2) * radius;
+  const tipY = Math.sin(arcLen / 2) * radius;
+  ctx.fillStyle = `rgba(180,240,255,${alpha + 0.2})`;
+  ctx.beginPath();
+  ctx.arc(tipX, tipY, 2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Center dot
+  const dotAlpha = 0.4 + Math.sin(t * 0.04) * 0.3;
+  ctx.fillStyle = `rgba(200,240,255,${dotAlpha})`;
+  ctx.shadowColor = 'rgba(0,212,255,0.8)';
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+// ── Draw Particles ─────────────────────────
+function drawParticles() {
+  for (const p of particles) {
+    p.life += 0.0004;
+    if (p.life >= p.maxLife) {
+      Object.assign(p, spawnParticle(
+        currentState === STATE.WAKING || currentState === STATE.LISTENING || currentState === STATE.SPEAKING
+      ));
+      p.life = 0;
+    }
+
+    const progress = p.life / p.maxLife;
+    const fade = progress < 0.2 ? progress / 0.2 : progress > 0.7 ? (1 - progress) / 0.3 : 1;
+
+    if (currentState === STATE.WAKING) {
+      const dx = cx - p.x;
+      const dy = cy - p.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
+      const force = 4.0 / dist;
+      p.vx += dx / dist * force * 0.03;
+      p.vy += dy / dist * force * 0.03;
+      p.vx *= 0.95;
+      p.vy *= 0.95;
+    } else if (currentState === STATE.LISTENING) {
+      const dx = cx - p.x;
+      const dy = cy - p.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
+      const force = 1.5 / dist;
+      p.vx += dx / dist * force * 0.02;
+      p.vy += dy / dist * force * 0.02;
+      p.vx *= 0.98;
+      p.vy *= 0.98;
+    } else if (currentState === STATE.THINKING) {
+      const dx = cx - p.x;
+      const dy = cy - p.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
+      const orbitForce = 0.04;
+      p.vx += (-dy / dist) * orbitForce;
+      p.vy += (dx / dist) * orbitForce;
+      p.vx *= 0.995;
+      p.vy *= 0.995;
+    } else if (currentState === STATE.SPEAKING) {
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
+      p.vx += dx / dist * 0.01;
+      p.vy += dy / dist * 0.01;
+      p.vx *= 0.995;
+      p.vy *= 0.995;
+    }
+
+    p.x += p.vx;
+    p.y += p.vy;
+
+    if (p.x < -30) p.x = W + 30;
+    if (p.x > W + 30) p.x = -30;
+    if (p.y < -30) p.y = H + 30;
+    if (p.y > H + 30) p.y = -30;
+
+    ctx.fillStyle = `hsla(${p.hue}, 80%, 70%, ${p.alpha * fade})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// ── State Management ───────────────────────
+function setState(newState) {
+  currentState = newState;
+  const dot = document.getElementById('petStatusDot');
+  const flash = document.getElementById('wakeFlash');
+
+  dot.className = 'status-dot';
+
+  switch (newState) {
+    case STATE.IDLE:
+      dot.title = '就绪 - 说 "Jarvis" 唤醒我';
+      break;
+    case STATE.WAKING:
+      dot.classList.add('waking');
+      flash.classList.add('active');
+      setTimeout(() => flash.classList.remove('active'), 400);
+      dot.title = '正在唤醒...';
+      break;
+    case STATE.LISTENING:
+      dot.classList.add('listening');
+      dot.title = '正在聆听...';
+      break;
+    case STATE.THINKING:
+      dot.classList.add('thinking');
+      dot.title = '思考中...';
+      break;
+    case STATE.SPEAKING:
+      dot.classList.add('speaking');
+      dot.title = '回复中...';
+      break;
+  }
+}
+
+// ── Chime ───────────────────────────────────
+function playChime() {
+  try {
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+    osc.frequency.linearRampToValueAtTime(1320, audioCtx.currentTime + 0.1);
+    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+    osc.start(audioCtx.currentTime);
+    osc.stop(audioCtx.currentTime + 0.35);
+  } catch (e) {}
+}
+
+// ── Wake Word Detection ────────────────────
+let wakeWordRecognition = null;
+let wakeWordCooldown = false;
+
+// ── Wake Word Backoff ────────────────────────
+let wakeWordRetryCount = 0;
+const MAX_BACKOFF_MS = 30000;
+
+function getBackoffDelay() {
+  const base = Math.min(1000 * Math.pow(1.5, wakeWordRetryCount), MAX_BACKOFF_MS);
+  return base + Math.random() * 500; // add jitter
+}
+
+function resetWakeWordBackoff() {
+  wakeWordRetryCount = 0;
+}
+
+// ── Server Health ────────────────────────────
+let serverOnline = true;
+
+async function checkServerHealth() {
+  try {
+    const resp = await fetch('/api/health', { signal: AbortSignal.timeout(5000) });
+    serverOnline = resp.ok;
+  } catch (e) {
+    serverOnline = false;
+  }
+  const dot = document.getElementById('petStatusDot');
+  if (!serverOnline) {
+    dot.classList.add('error');
+    dot.title = '服务器离线';
+  } else if (currentState === STATE.IDLE) {
+    dot.className = 'status-dot';
+    dot.title = '就绪 - 说 "Jarvis" 唤醒我';
+  }
+}
+
+function startWakeWordListening() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    document.getElementById('petStatusDot').classList.add('error');
+    document.getElementById('petStatusDot').title = '语音不可用 - 点击唤醒';
+    return;
+  }
+
+  if (wakeWordRecognition) {
+    try { wakeWordRecognition.abort(); } catch (e) {}
+    wakeWordRecognition = null;
+  }
+
+  const rec = new SpeechRecognition();
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.lang = 'zh-CN';
+  rec.maxAlternatives = 3;
+
+  rec.onresult = (event) => {
+    if (wakeWordCooldown || currentState !== STATE.IDLE) return;
+
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const result = event.results[i];
+      for (let j = 0; j < result.length; j++) {
+        const text = result[j].transcript.toLowerCase();
+        if (text.includes('jarvis') || text.includes('贾维斯') || text.includes('jia wei si')) {
+          onWakeWordDetected();
+          return;
+        }
+      }
+    }
+  };
+
+  rec.onend = () => {
+    wakeWordRecognition = null;
+    if (currentState === STATE.IDLE && !wakeWordCooldown) {
+      setTimeout(startWakeWordListening, 300);
+    }
+  };
+
+  rec.onerror = (event) => {
+    wakeWordRecognition = null;
+    const err = event.error;
+
+    if (err === 'not-allowed') {
+      document.getElementById('petStatusDot').classList.add('error');
+      document.getElementById('petStatusDot').title = '麦克风被拒绝';
+      // Wait 60s before retry — user may need time to grant permission
+      setTimeout(startWakeWordListening, 60000);
+      return;
+    }
+
+    if (currentState === STATE.IDLE && !wakeWordCooldown) {
+      wakeWordRetryCount++;
+      let delay;
+      switch (err) {
+        case 'network':
+          delay = Math.min(getBackoffDelay() * 2, MAX_BACKOFF_MS); // network errors: double the backoff
+          break;
+        case 'no-speech':
+          delay = 500; // quick retry for no speech
+          wakeWordRetryCount = Math.max(0, wakeWordRetryCount - 1); // don't penalize no-speech
+          break;
+        case 'aborted':
+          delay = 500; // normal abort, quick restart
+          break;
+        default:
+          delay = getBackoffDelay();
+      }
+      console.log(`Wake word error: ${err}, retry in ${Math.round(delay)}ms (count: ${wakeWordRetryCount})`);
+      setTimeout(startWakeWordListening, delay);
+    }
+  };
+
+  try {
+    rec.start();
+    wakeWordRecognition = rec;
+  } catch (e) {
+    setTimeout(startWakeWordListening, 2000);
+  }
+}
+
+function stopWakeWordListening() {
+  wakeWordCooldown = true;
+  if (wakeWordRecognition) {
+    try { wakeWordRecognition.abort(); } catch (e) {}
+    wakeWordRecognition = null;
+  }
+}
+
+function releaseCooldown() {
+  setTimeout(() => { wakeWordCooldown = false; }, 2000);
+}
+
+// ── Wake Word Handler ──────────────────────
+function onWakeWordDetected() {
+  resetWakeWordBackoff();
+  stopWakeWordListening();
+  setState(STATE.WAKING);
+  playChime();
+
+  setTimeout(() => {
+    setState(STATE.LISTENING);
+    startCommandListening();
+  }, 800);
+}
+
+// ── Command Listening ──────────────────────
+let commandRecognition = null;
+
+function startCommandListening() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) { returnToIdle(); return; }
+
+  const rec = new SpeechRecognition();
+  rec.continuous = false;
+  rec.interimResults = false;
+  rec.lang = 'zh-CN';
+  rec.maxAlternatives = 1;
+
+  rec.onresult = (event) => {
+    const text = event.results[0][0].transcript.trim();
+    commandRecognition = null;
+    if (text) {
+      if (/(打开|展开|放大|全屏|切换)/.test(text)) {
+        expandToImmersive();
+        return;
+      }
+      processUserInput(text);
+    } else {
+      returnToIdle();
+    }
+  };
+
+  rec.onerror = () => {
+    commandRecognition = null;
+    returnToIdle();
+  };
+
+  rec.onend = () => {
+    commandRecognition = null;
+    if (currentState === STATE.LISTENING) {
+      returnToIdle();
+    }
+  };
+
+  try {
+    rec.start();
+    commandRecognition = rec;
+  } catch (e) {
+    returnToIdle();
+  }
+
+  setTimeout(() => {
+    if (commandRecognition) {
+      try { commandRecognition.abort(); } catch (e) {}
+      commandRecognition = null;
+      if (currentState === STATE.LISTENING) returnToIdle();
+    }
+  }, 8000);
+}
+
+function returnToIdle() {
+  setState(STATE.IDLE);
+  releaseCooldown();
+  setTimeout(startWakeWordListening, 500);
+}
+
+// ── TTS ─────────────────────────────────────
+let voiceEnabled = true;
+const ttsAudio = new Audio();
+
+async function speakText(text, onEnd) {
+  if (!voiceEnabled || !text) { if (onEnd) onEnd(); return; }
+
+  let clean = text
+    .replace(/[*_~`#>#]/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\n{2,}/g, '。')
+    .replace(/\n/g, '，')
+    .trim();
+
+  if (!clean) { if (onEnd) onEnd(); return; }
+
+  try {
+    const resp = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: clean }),
+    });
+
+    if (!resp.ok) throw new Error('TTS failed');
+
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+
+    ttsAudio.src = url;
+    ttsAudio.onended = () => {
+      URL.revokeObjectURL(url);
+      if (onEnd) onEnd();
+    };
+    ttsAudio.onerror = () => {
+      URL.revokeObjectURL(url);
+      if (onEnd) onEnd();
+    };
+    await ttsAudio.play();
+  } catch (e) {
+    console.error('TTS error:', e);
+    if (onEnd) onEnd();
+  }
+}
+
+// ── SSE Chat ────────────────────────────────
+async function processUserInput(text) {
+  setState(STATE.THINKING);
+
+  let lastError = null;
+  const maxRetries = 2;
+  const retryDelays = [1000, 2000];
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt > 0) {
+      showPetText('正在重试...');
+      await new Promise(r => setTimeout(r, retryDelays[attempt - 1]));
+    }
+
+    try {
+      const resp = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text }),
+      });
+
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let fullText = '';
+      let startedSpeaking = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        let currentEvent = '';
+        for (const line of lines) {
+          if (line.startsWith('event: ')) {
+            currentEvent = line.slice(7).trim();
+          } else if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6));
+              if (currentEvent === 'text') {
+                if (!startedSpeaking) {
+                  setState(STATE.SPEAKING);
+                  startedSpeaking = true;
+                }
+                fullText += data.text;
+                showPetText(fullText.slice(-80));
+              } else if (currentEvent === 'error') {
+                showPetText('出了点问题: ' + data.message);
+              }
+            } catch (parseErr) {}
+          }
+        }
+      }
+
+      if (!fullText) {
+        showPetText('（未收到回复）');
+      }
+
+      speakText(fullText, () => {
+        setState(STATE.IDLE);
+        releaseCooldown();
+        setTimeout(startWakeWordListening, 500);
+      });
+
+      return; // success — exit retry loop
+
+    } catch (e) {
+      lastError = e;
+      console.error(`Chat error (attempt ${attempt + 1}/${maxRetries + 1}):`, e);
+      if (attempt < maxRetries) continue; // retry
+    }
+  }
+
+  // All retries exhausted
+  console.error('Chat failed after retries:', lastError);
+  showPetNotification('连接失败，请检查服务是否运行', 5000);
+  showPetText('连接失败');
+  setTimeout(returnToIdle, 2500);
+}
+
+function showPetText(text) {
+  const el = document.getElementById('petTextOverlay');
+  el.textContent = text;
+  el.classList.add('visible');
+  clearTimeout(el._hideTimeout);
+  el._hideTimeout = setTimeout(() => el.classList.remove('visible'), 5000);
+}
+
+// ── Pet Notifications ──────────────────────
+let _petNotifCount = 0;
+
+function showPetNotification(msg, duration = 3000) {
+  _petNotifCount++;
+  updateNotifBadge();
+  const stack = document.getElementById('petNotifStack');
+  if (!stack) return;
+  while (stack.children.length >= 3) {
+    const oldest = stack.lastChild;
+    if (oldest) oldest.remove();
+  }
+  const item = document.createElement('div');
+  item.className = 'pet-notif-item';
+  item.textContent = msg;
+  stack.appendChild(item);
+  const timer = setTimeout(() => {
+    item.classList.add('removing');
+    setTimeout(() => { if (item.parentNode) item.remove(); _petNotifCount = Math.max(0, _petNotifCount - 1); updateNotifBadge(); }, 250);
+  }, duration);
+  item._timer = timer;
+}
+
+function updateNotifBadge() {
+  const badge = document.getElementById('petNotifBadge');
+  if (!badge) return;
+  const pending = document.getElementById('petNotifStack').children.length;
+  if (pending > 0) {
+    badge.textContent = pending;
+    badge.classList.add('show');
+  } else {
+    badge.classList.remove('show');
+  }
+}
+
+// ── Click vs Drag vs Double-Click ───────────
+let mouseDownPos = null;
+let clickTimer = null;
+let clickCount = 0;
+
+document.addEventListener('mousedown', (e) => {
+  mouseDownPos = { x: e.screenX, y: e.screenY };
+});
+
+document.addEventListener('mouseup', (e) => {
+  if (!mouseDownPos) return;
+  const dx = e.screenX - mouseDownPos.x;
+  const dy = e.screenY - mouseDownPos.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  mouseDownPos = null;
+  if (dist >= 4) return;
+
+  clickCount++;
+  if (clickCount === 1) {
+    clickTimer = setTimeout(() => {
+      clickCount = 0;
+      expandToImmersive(); // Single click → expand
+    }, 300);
+  } else if (clickCount === 2) {
+    clearTimeout(clickTimer);
+    clickCount = 0;
+    // Double click → direct voice in pet
+    if (currentState === STATE.IDLE) {
+      onWakeWordDetected();
+    }
+  }
+});
+
+// ── Keyboard input ──────────────────────────
+document.addEventListener('keydown', (e) => {
+  // Hide input on Escape
+  if (e.key === 'Escape') {
+    const bar = document.getElementById('petInputBar');
+    if (bar.classList.contains('visible')) {
+      bar.classList.remove('visible');
+      document.getElementById('petTextInput').value = '';
+      return;
+    }
+  }
+
+  // Enter sends
+  if (e.key === 'Enter') {
+    const bar = document.getElementById('petInputBar');
+    if (bar.classList.contains('visible')) {
+      sendPetText();
+      return;
+    }
+  }
+
+  // Typing shows input in IDLE
+  if (currentState === STATE.IDLE && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    const bar = document.getElementById('petInputBar');
+    const input = document.getElementById('petTextInput');
+    bar.classList.add('visible');
+    input.focus();
+    input.value = e.key;
+  }
+});
+
+function sendPetText() {
+  const input = document.getElementById('petTextInput');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  document.getElementById('petInputBar').classList.remove('visible');
+  stopWakeWordListening();
+  if (commandRecognition) {
+    try { commandRecognition.abort(); } catch (e) {}
+    commandRecognition = null;
+  }
+  processUserInput(text);
+}
+
+// ── Context Menu ────────────────────────────
+document.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const menu = document.getElementById('ctxMenu');
+  menu.style.display = 'block';
+  menu.style.left = Math.min(e.clientX, window.innerWidth - 130) + 'px';
+  menu.style.top = Math.min(e.clientY, window.innerHeight - 60) + 'px';
+
+  const hideMenu = () => {
+    menu.style.display = 'none';
+    document.removeEventListener('click', hideMenu);
+  };
+  setTimeout(() => document.addEventListener('click', hideMenu), 0);
+});
+
+// ── Pywebview Bridge ────────────────────────
+function expandToImmersive() {
+  stopWakeWordListening();
+  if (commandRecognition) {
+    try { commandRecognition.abort(); } catch (e) {}
+    commandRecognition = null;
+  }
+  try {
+    window.pywebview.api.switch_to_immersive();
+  } catch (e) {
+    console.log('switch_to_immersive not available');
+  }
+}
+
+function exitApp() {
+  try {
+    window.pywebview.api.exit_app();
+  } catch (e) {}
+}
+
+// ── Position Persistence ────────────────────
+let _lastSavedX = -1;
+let _lastSavedY = -1;
+
+function savePetPosition() {
+  try {
+    const x = window.screenX || window.screenLeft || 0;
+    const y = window.screenY || window.screenTop || 0;
+    if (x !== _lastSavedX || y !== _lastSavedY) {
+      _lastSavedX = x;
+      _lastSavedY = y;
+      window.pywebview.api.save_pet_position(x, y);
+    }
+  } catch (e) {}
+}
+
+// ── Clock ───────────────────────────────────
+function updatePetClock() {
+  const now = new Date();
+  document.getElementById('petTime').textContent =
+    now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+// ── Render Loop ─────────────────────────────
+function render() {
+  t++;
+  if (t > 100000) t = 0;
+  resize();
+  ctx.clearRect(0, 0, W, H);
+  drawParticles();
+  drawCore();
+  requestAnimationFrame(render);
+}
+
+// ── Init ────────────────────────────────────
+resize();
+initParticles();
+updatePetClock();
+setInterval(updatePetClock, 10000);
+setInterval(savePetPosition, 5000);
+
+// ── Hourly chime ────────────────────────────
+function scheduleHourlyChime() {
+  const now = new Date();
+  const msToNextHour = (60 - now.getMinutes()) * 60000 - now.getSeconds() * 1000 - now.getMilliseconds();
+  setTimeout(() => {
+    if (currentState === STATE.IDLE) playChime();
+    setInterval(() => { if (currentState === STATE.IDLE) playChime(); }, 3600000);
+  }, msToNextHour);
+}
+scheduleHourlyChime();
+
+// ── Reminder polling ────────────────────────
+async function checkReminders() {
+  try {
+    const resp = await fetch('/api/reminders/check');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    for (const r of (data.reminders || [])) {
+      showPetNotification('提醒: ' + r.message, 8000);
+      playChime();
+    }
+  } catch (e) {}
+}
+setInterval(checkReminders, 15000);
+checkServerHealth();
+setInterval(checkServerHealth, 15000);
+
+setState(STATE.IDLE);
+setTimeout(startWakeWordListening, 1000);
+render();
+</script>
+</body>
+</html>

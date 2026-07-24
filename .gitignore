@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.pyc
+chroma_data/
+*.db
+.venv/
+venv/
+jarvis_config.json
+*.mp3

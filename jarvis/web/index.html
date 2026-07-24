@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jarvis</title>
+<style>
+  :root {
+    --bg: #0f0f1a;
+    --surface: #1a1a2e;
+    --surface2: #222240;
+    --border: #2a2a45;
+    --text: #e0e0e8;
+    --dim: #8888aa;
+    --accent: #5a9e8a;
+    --accent2: #6a8aaa;
+    --user-bubble: #1e3a3a;
+    --jarvis-bubble: #1a1a2e;
+    --danger: #8a5a5a;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    font-family: -apple-system, "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* ── Sidebar ─────────────────────────────── */
+  .sidebar {
+    width: 280px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    transition: transform 0.3s;
+  }
+
+  .sidebar-header {
+    padding: 24px 20px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sidebar-header h1 {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 2px;
+    color: var(--accent);
+  }
+
+  .sidebar-header .subtitle {
+    font-size: 11px;
+    color: var(--dim);
+    margin-top: 2px;
+  }
+
+  .sidebar-section {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sidebar-section h3 {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--dim);
+    margin-bottom: 10px;
+  }
+
+  .profile-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 20px 16px;
+  }
+
+  .profile-item {
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+    font-size: 12px;
+  }
+
+  .profile-item .cat {
+    color: var(--accent);
+    font-size: 10px;
+    text-transform: uppercase;
+  }
+
+  .profile-item .val {
+    color: var(--text);
+  }
+
+  .profile-item .meta {
+    color: var(--dim);
+    font-size: 10px;
+  }
+
+  .profile-item .del {
+    float: right;
+    cursor: pointer;
+    color: var(--danger);
+    font-size: 12px;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+
+  .profile-item:hover .del { opacity: 1; }
+
+  .btn {
+    display: block;
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    margin-top: 6px;
+    text-align: center;
+    transition: background 0.2s;
+  }
+
+  .btn:hover { background: #2a2a50; }
+  .btn.danger { color: var(--danger); border-color: #5a3a3a; }
+  .btn.danger:hover { background: #3a2020; }
+
+  /* ── Main Chat ───────────────────────────── */
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .chat-header {
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .status-dot {
+    width: 8px; height: 8px;
+    background: var(--accent);
+    border-radius: 50%;
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .chat-header span { font-size: 13px; color: var(--dim); }
+
+  .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .message {
+    display: flex;
+    gap: 12px;
+    max-width: 80%;
+    animation: fadeIn 0.3s ease;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .message.user { align-self: flex-end; flex-direction: row-reverse; }
+
+  .avatar {
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+
+  .message.user .avatar {
+    background: #2a5a4a;
+  }
+
+  .message.jarvis .avatar {
+    background: #2a3a5a;
+  }
+
+  .bubble {
+    padding: 12px 16px;
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 1.6;
+    word-break: break-word;
+  }
+
+  .message.user .bubble {
+    background: var(--user-bubble);
+    border-bottom-right-radius: 4px;
+  }
+
+  .message.jarvis .bubble {
+    background: var(--jarvis-bubble);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 4px;
+  }
+
+  .bubble.typing {
+    padding: 16px;
+    display: flex;
+    gap: 4px;
+  }
+
+  .bubble.typing .dot {
+    width: 6px; height: 6px;
+    background: var(--accent);
+    border-radius: 50%;
+    animation: bounce 1.4s infinite;
+  }
+
+  .bubble.typing .dot:nth-child(2) { animation-delay: 0.2s; }
+  .bubble.typing .dot:nth-child(3) { animation-delay: 0.4s; }
+
+  @keyframes bounce {
+    0%,60%,100% { transform: translateY(0); }
+    30% { transform: translateY(-6px); }
+  }
+
+  /* ── Input ───────────────────────────────── */
+  .chat-input-area {
+    padding: 16px 24px;
+    border-top: 1px solid var(--border);
+  }
+
+  .input-row {
+    display: flex;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px 8px 8px 16px;
+    transition: border-color 0.2s;
+  }
+
+  .input-row:focus-within {
+    border-color: var(--accent);
+  }
+
+  .input-row input {
+    flex: 1;
+    background: none;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-size: 14px;
+    padding: 6px 0;
+  }
+
+  .input-row input::placeholder { color: var(--dim); }
+
+  .input-row button {
+    background: var(--accent);
+    border: none;
+    border-radius: 8px;
+    padding: 8px 16px;
+    color: #fff;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+
+  .input-row button:hover { background: #4a8a7a; }
+  .input-row button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .mic-btn {
+    background: none !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 50% !important;
+    width: 38px; height: 38px;
+    padding: 0 !important;
+    font-size: 18px !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.2s !important;
+  }
+  .mic-btn:hover { border-color: var(--accent) !important; background: rgba(90,158,138,0.1) !important; }
+  .mic-btn.listening {
+    border-color: #e06060 !important;
+    background: rgba(224,96,96,0.2) !important;
+    animation: micPulse 1.2s infinite;
+  }
+  @keyframes micPulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(224,96,96,0.4); }
+    50% { box-shadow: 0 0 0 10px rgba(224,96,96,0); }
+  }
+
+  .voice-toggle {
+    background: none !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 50% !important;
+    width: 38px; height: 38px;
+    padding: 0 !important;
+    font-size: 16px !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.2s !important;
+  }
+  .voice-toggle.active { border-color: var(--accent) !important; background: rgba(90,158,138,0.2) !important; }
+  .voice-toggle:hover { border-color: var(--accent) !important; }
+
+  .hint-bar {
+    text-align: center;
+    padding: 6px;
+    font-size: 11px;
+    color: var(--dim);
+  }
+
+  .hint-bar span { margin: 0 8px; cursor: pointer; }
+  .hint-bar span:hover { color: var(--text); }
+
+  .memory-toast {
+    position: fixed;
+    bottom: 100px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--surface2);
+    border: 1px solid var(--accent);
+    padding: 10px 20px;
+    border-radius: 20px;
+    font-size: 12px;
+    color: var(--accent);
+    animation: toastIn 0.3s ease, toastOut 0.3s ease 2.5s forwards;
+    z-index: 100;
+  }
+
+  @keyframes toastIn {
+    from { opacity: 0; transform: translateX(-50%) translateY(10px); }
+    to { opacity: 1; transform: translateX(-50%) translateY(0); }
+  }
+
+  @keyframes toastOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--dim);
+    gap: 8px;
+  }
+
+  .empty-state .logo {
+    font-size: 48px;
+    letter-spacing: 6px;
+    color: var(--accent);
+    font-weight: 300;
+    margin-bottom: 8px;
+  }
+</style>
+</head>
+<body>
+
+<!-- Sidebar -->
+<aside class="sidebar">
+  <div class="sidebar-header">
+    <h1>JARVIS</h1>
+    <div class="subtitle">私人管家系统 v1.0</div>
+  </div>
+
+  <div class="sidebar-section">
+    <h3>操作</h3>
+    <button class="btn" onclick="clearMemory()">清除对话上下文</button>
+    <button class="btn danger" onclick="refreshProfile()">刷新用户画像</button>
+  </div>
+
+  <h3 style="padding:0 20px 8px;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:1px;">我的画像</h3>
+  <div class="profile-list" id="profileList">
+    <div style="font-size:11px;color:var(--dim);">（尚无画像，多聊聊就会记住的）</div>
+  </div>
+</aside>
+
+<!-- Main Chat -->
+<main class="main">
+  <div class="chat-header">
+    <div class="status-dot"></div>
+    <span>Jarvis 在线 — 随时为你效劳</span>
+  </div>
+
+  <div class="chat-messages" id="messages">
+    <div class="empty-state">
+      <div class="logo">JARVIS</div>
+      <div style="font-size:14px;">有什么我可以帮你的？</div>
+    </div>
+  </div>
+
+  <div class="hint-bar">
+    <span onclick="sendQuick('今天天气怎么样')">🌤 天气</span>
+    <span onclick="sendQuick('帮我总结一下今天')">📋 总结</span>
+    <span onclick="sendQuick('给我讲个笑话')">😂 笑话</span>
+    <span onclick="sendQuick('你有什么功能')">❓ 功能</span>
+  </div>
+
+  <div class="chat-input-area">
+    <div class="input-row">
+      <button class="mic-btn" id="micBtn" title="语音输入" onclick="toggleMic()">🎤</button>
+      <input type="text" id="userInput" placeholder="和 Jarvis 说点什么..." autofocus
+             onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMessage();}">
+      <button class="voice-toggle" id="voiceToggle" title="语音播报" onclick="toggleVoice()">🔊</button>
+      <button id="sendBtn" onclick="sendMessage()">发送</button>
+    </div>
+  </div>
+</main>
+
+<script>
+const messagesEl = document.getElementById('messages');
+const inputEl = document.getElementById('userInput');
+const sendBtn = document.getElementById('sendBtn');
+let isStreaming = false;
+let voiceEnabled = true;
+let isListening = false;
+let recognition = null;
+
+// ── Voice Recognition (STT) ─────────────────
+function initRecognition() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    alert('您的浏览器不支持语音识别。请使用 Chrome 或 Edge 浏览器。');
+    return null;
+  }
+  const rec = new SpeechRecognition();
+  rec.lang = 'zh-CN';
+  rec.interimResults = false;
+  rec.continuous = false;
+  rec.maxAlternatives = 1;
+
+  rec.onresult = (event) => {
+    const text = event.results[0][0].transcript.trim();
+    if (text) {
+      inputEl.value = text;
+      stopListening();
+      sendMessage();
+    }
+  };
+
+  rec.onerror = (event) => {
+    console.error('Speech recognition error:', event.error);
+    stopListening();
+    if (event.error === 'not-allowed') {
+      alert('请允许麦克风权限后重试。');
+    }
+  };
+
+  rec.onend = () => {
+    stopListening();
+  };
+
+  return rec;
+}
+
+function toggleMic() {
+  if (isListening) {
+    stopListening();
+    return;
+  }
+  if (isStreaming) return;
+
+  if (!recognition) {
+    recognition = initRecognition();
+    if (!recognition) return;
+  }
+
+  try {
+    recognition.start();
+    isListening = true;
+    document.getElementById('micBtn').classList.add('listening');
+    document.getElementById('micBtn').textContent = '🔴';
+    inputEl.placeholder = '正在聆听...';
+  } catch(e) {
+    console.error('Mic start error:', e);
+  }
+}
+
+function stopListening() {
+  isListening = false;
+  const micBtn = document.getElementById('micBtn');
+  micBtn.classList.remove('listening');
+  micBtn.textContent = '🎤';
+  inputEl.placeholder = '和 Jarvis 说点什么...';
+  try { recognition && recognition.stop(); } catch(e) {}
+}
+
+// ── Voice Output (TTS) ──────────────────────
+function toggleVoice() {
+  voiceEnabled = !voiceEnabled;
+  const btn = document.getElementById('voiceToggle');
+  if (voiceEnabled) {
+    btn.classList.add('active');
+    btn.textContent = '🔊';
+    btn.title = '语音播报: 开';
+  } else {
+    btn.classList.remove('active');
+    btn.textContent = '🔇';
+    btn.title = '语音播报: 关';
+    // 停止当前正在播放的语音
+    speechSynthesis.cancel();
+  }
+}
+
+function speakText(text, onEnd) {
+  if (!voiceEnabled || !text) return;
+
+  speechSynthesis.cancel(); // 停止之前的语音
+
+  // 清理文本: 去掉 markdown 符号
+  let cleanText = text
+    .replace(/[*_~`#]/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\n{2,}/g, '。')
+    .replace(/\n/g, '，')
+    .trim();
+
+  if (!cleanText) return;
+
+  const utterance = new SpeechSynthesisUtterance(cleanText);
+  utterance.lang = 'zh-CN';
+  utterance.rate = 1.05;
+  utterance.pitch = 1.0;
+
+  // 尝试选择中文语音
+  const voices = speechSynthesis.getVoices();
+  const zhVoice = voices.find(v => v.lang.startsWith('zh-CN') || v.lang.startsWith('zh-TW'));
+  if (zhVoice) utterance.voice = zhVoice;
+
+  if (onEnd) {
+    utterance.onend = onEnd;
+  }
+
+  speechSynthesis.speak(utterance);
+}
+
+// 预加载 voices (Chrome 需要异步加载)
+if ('speechSynthesis' in window) {
+  speechSynthesis.getVoices();
+  speechSynthesis.onvoiceschanged = () => { speechSynthesis.getVoices(); };
+}
+
+// ── Init ────────────────────────────────────
+document.getElementById('voiceToggle').classList.add('active');
+refreshProfile();
+
+// 快捷键: Ctrl+Space 启动语音输入
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.code === 'Space') {
+    e.preventDefault();
+    toggleMic();
+  }
+});
+
+// ── Send Message ───────────────────────────
+async function sendMessage() {
+  const text = inputEl.value.trim();
+  if (!text || isStreaming) return;
+
+  inputEl.value = '';
+  removeEmptyState();
+  addMessage('user', text);
+  isStreaming = true;
+  sendBtn.disabled = true;
+
+  const jarvisMsg = addMessage('jarvis', '', true);
+
+  try {
+    const resp = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({message: text}),
+    });
+
+    if (!resp.ok) {
+      throw new Error('HTTP ' + resp.status);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, {stream: true});
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      let currentEvent = '';
+      for (const line of lines) {
+        if (line.startsWith('event: ')) {
+          currentEvent = line.slice(7).trim();
+        } else if (line.startsWith('data: ')) {
+          try {
+            const data = JSON.parse(line.slice(6));
+            if (currentEvent === 'text') {
+              fullText += data.text;
+              jarvisMsg.querySelector('.bubble').textContent = fullText;
+              messagesEl.scrollTop = messagesEl.scrollHeight;
+            } else if (currentEvent === 'memory' && data.extractions) {
+              showMemoryToast(data.extractions);
+            } else if (currentEvent === 'error') {
+              jarvisMsg.querySelector('.bubble').textContent = '抱歉: ' + data.message;
+              jarvisMsg.querySelector('.bubble').classList.remove('typing');
+              break;
+            }
+          } catch(parseErr) {
+            // skip malformed SSE chunks
+          }
+        }
+      }
+    }
+
+  } catch (e) {
+    console.error('Chat error:', e);
+    jarvisMsg.querySelector('.bubble').innerHTML =
+      '抱歉，无法连接到 Jarvis。<br><small style="color:var(--dim)">请确认已双击 run.bat 启动了服务。</small>';
+    jarvisMsg.querySelector('.bubble').classList.remove('typing');
+  }
+
+  isStreaming = false;
+  sendBtn.disabled = false;
+  refreshProfile();
+  inputEl.focus();
+
+  // 语音播报 Jarvis 的回复，说完后自动继续听
+  if (fullText) {
+    speakText(fullText, () => {
+      // 语音播放完毕后自动开始聆听下一轮
+      if (voiceEnabled && !isStreaming) {
+        setTimeout(() => toggleMic(), 300);
+      }
+    });
+  }
+}
+
+// ── Helpers ─────────────────────────────────
+function addMessage(role, text, isTyping) {
+  const el = document.createElement('div');
+  el.className = `message ${role}`;
+
+  const avatarIcon = role === 'user' ? '👤' : '🤖';
+
+  if (isTyping) {
+    el.innerHTML = `<div class="avatar">${avatarIcon}</div>
+      <div class="bubble typing"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>`;
+  } else {
+    el.innerHTML = `<div class="avatar">${avatarIcon}</div>
+      <div class="bubble">${escapeHtml(text)}</div>`;
+  }
+
+  messagesEl.appendChild(el);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+  return el;
+}
+
+function removeEmptyState() {
+  const empty = messagesEl.querySelector('.empty-state');
+  if (empty) empty.remove();
+}
+
+function sendQuick(text) {
+  inputEl.value = text;
+  sendMessage();
+}
+
+function escapeHtml(s) {
+  const div = document.createElement('div');
+  div.textContent = s;
+  return div.innerHTML;
+}
+
+function showMemoryToast(extractions) {
+  const names = extractions.map(e => e.key).join('、');
+  const toast = document.createElement('div');
+  toast.className = 'memory-toast';
+  toast.textContent = `📝 我记住了: ${names}`;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 3000);
+}
+
+// ── Sidebar Commands ────────────────────────
+async function refreshProfile() {
+  try {
+    const resp = await fetch('/api/profile');
+    const data = await resp.json();
+    const list = document.getElementById('profileList');
+
+    if (data.profiles.length === 0) {
+      list.innerHTML = '<div style="font-size:11px;color:var(--dim);">（尚无画像，多聊聊就会记住的）</div>';
+      return;
+    }
+
+    list.innerHTML = data.profiles.map(p => `
+      <div class="profile-item">
+        <span class="cat">${p.category}</span> /
+        <span class="val">${p.key}: ${p.value}</span>
+        <span class="meta">γ:${(p.confidence*100).toFixed(0)}%</span>
+        <span class="del" onclick="forgetProfile('${p.key}', event)" title="遗忘">×</span>
+      </div>
+    `).join('');
+  } catch(e) {}
+}
+
+async function forgetProfile(key, event) {
+  event.stopPropagation();
+  await fetch(`/api/profile/${encodeURIComponent(key)}`, {method: 'DELETE'});
+  refreshProfile();
+}
+
+async function clearMemory() {
+  if (!confirm('确定要清除对话上下文吗？')) return;
+  await fetch('/api/memory', {method: 'DELETE'});
+  messagesEl.innerHTML = '<div class="empty-state"><div class="logo">JARVIS</div><div style="font-size:14px;">上下文已清除，开始新对话吧。</div></div>';
+}
+</script>
+</body>
+</html>
