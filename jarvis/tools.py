@@ -92,23 +92,42 @@ def _open_app_handler(app_name: str) -> dict:
 
     key = app_name.lower().strip()
 
-    # Protocol handlers: use cmd /c start "" "protocol://"
-    protocol_map = {
-        "qq音乐": "qqmusic://", "qqmusic": "qqmusic://",
-        "网易云音乐": "orpheus://", "网易云": "orpheus://", "netease": "orpheus://",
-        "酷狗音乐": "kugou://", "酷狗": "kugou://",
-        "qq": "tencent://", "腾讯qq": "tencent://",
-        "腾讯视频": "tenvideo://",
-        "爱奇艺": "iqiyi://",
-        "bilibili": "bilibili://", "哔哩哔哩": "bilibili://",
-        # System
+    # Known install paths for apps that might not be in PATH or registry
+    _COMMON_PATHS = [
+        # QQ Music
+        ("qq音乐", "C:/Program Files (x86)/Tencent/QQMusic/QQMusic.exe"),
+        ("qq音乐", "C:/Program Files/Tencent/QQMusic/QQMusic.exe"),
+        ("qqmusic", "C:/Program Files (x86)/Tencent/QQMusic/QQMusic.exe"),
+        ("qqmusic", "C:/Program Files/Tencent/QQMusic/QQMusic.exe"),
+        # NetEase Cloud Music
+        ("网易云音乐", "C:/Program Files (x86)/NetEase/CloudMusic/cloudmusic.exe"),
+        ("网易云", "C:/Program Files (x86)/NetEase/CloudMusic/cloudmusic.exe"),
+        # QQ
+        ("qq", "C:/Program Files (x86)/Tencent/QQ/Bin/QQ.exe"),
+        ("qq", "C:/Program Files/Tencent/QQ/Bin/QQ.exe"),
+        ("腾讯qq", "C:/Program Files (x86)/Tencent/QQ/Bin/QQ.exe"),
+        # WeChat
+        ("微信", "C:/Program Files (x86)/Tencent/WeChat/WeChat.exe"),
+        ("微信", "C:/Program Files/Tencent/WeChat/WeChat.exe"),
+        ("wechat", "C:/Program Files (x86)/Tencent/WeChat/WeChat.exe"),
+        # DingTalk
+        ("钉钉", "C:/Program Files (x86)/DingDing/Dingtalk.exe"),
+        ("钉钉", "C:/Users/15235/AppData/Local/DingTalk/DingTalk.exe"),
+        # WPS
+        ("wps", "C:/Program Files (x86)/Kingsoft/WPS Office/wps.exe"),
+        ("wps", "C:/Program Files/Kingsoft/WPS Office/wps.exe"),
+        # Steam
+        ("steam", "C:/Program Files (x86)/Steam/Steam.exe"),
+    ]
+
+    # Protocol-only handlers (system/browser features with no exe)
+    _PROTOCOLS = {
         "设置": "ms-settings:", "settings": "ms-settings:",
         "edge": "microsoft-edge:", "浏览器": "microsoft-edge:",
-        "chrome": "https://", "google chrome": "https://",
     }
 
-    # Known exe names (will be searched via PowerShell + PATH)
-    exe_map = {
+    # Known exe names
+    _EXE_MAP = {
         # 系统工具
         "记事本": "notepad.exe", "notepad": "notepad.exe",
         "计算器": "calc.exe", "calculator": "calc.exe",
@@ -119,6 +138,7 @@ def _open_app_handler(app_name: str) -> dict:
         "任务管理器": "taskmgr.exe", "task manager": "taskmgr.exe",
         "控制面板": "control.exe", "control panel": "control.exe",
         # 浏览器
+        "chrome": "chrome.exe", "google chrome": "chrome.exe",
         "firefox": "firefox.exe",
         # 开发工具
         "vscode": "code.exe", "visual studio code": "code.exe", "vs code": "code.exe",
@@ -143,20 +163,17 @@ def _open_app_handler(app_name: str) -> dict:
         "potplayer": "potplayer.exe", "vlc": "vlc.exe",
     }
 
-    # Step 1: Check protocol handlers
-    protocol = protocol_map.get(key)
-    if protocol:
-        try:
-            cmd = f'cmd /c start "" "{protocol}"'
-            subprocess.Popen(cmd, shell=True)
-            return {"success": True, "message": f"已打开 {app_name}"}
-        except Exception as e:
-            return {"success": False, "message": f"无法打开 {app_name}: {e}"}
+    # ── Step 1: Check known common paths ──
+    for (map_key, path) in _COMMON_PATHS:
+        if map_key == key and os.path.isfile(path):
+            try:
+                subprocess.Popen([path], shell=False)
+                return {"success": True, "message": f"已打开 {app_name}"}
+            except Exception as e:
+                return {"success": False, "message": f"无法启动 {app_name}: {e}"}
 
-    # Step 2: Check known exe map
-    exe_name = exe_map.get(key, key if key.endswith('.exe') else f"{key}.exe")
-
-    # Step 3: Try shutil.which (checks PATH)
+    # ── Step 2: Check exe map + shutil.which ──
+    exe_name = _EXE_MAP.get(key, key if key.endswith('.exe') else f"{key}.exe")
     found = shutil.which(exe_name)
     if found:
         try:
@@ -165,7 +182,7 @@ def _open_app_handler(app_name: str) -> dict:
         except Exception as e:
             return {"success": False, "message": f"无法启动 {app_name}: {e}"}
 
-    # Step 4: PowerShell deep search (App Paths registry + Start Menu)
+    # ── Step 3: PowerShell deep search ──
     found = _find_exe_by_name(key)
     if found:
         try:
@@ -174,10 +191,35 @@ def _open_app_handler(app_name: str) -> dict:
         except Exception as e:
             return {"success": False, "message": f"无法启动 {app_name}: {e}"}
 
-    # Step 5: Last resort — cmd start (handles UWP apps and shell aliases)
+    # ── Step 4: Protocol handler ──
+    protocol = _PROTOCOLS.get(key)
+    if protocol:
+        try:
+            subprocess.Popen(f'cmd /c start "" "{protocol}"', shell=True)
+            return {"success": True, "message": f"已打开 {app_name}"}
+        except Exception as e:
+            return {"success": False, "message": f"无法打开 {app_name}: {e}"}
+
+    # ── Step 5: Protocol handler for music/chat apps (try protocol as fallback) ──
+    _FALLBACK_PROTOCOLS = {
+        "qq音乐": "qqmusic://", "qqmusic": "qqmusic://",
+        "网易云音乐": "orpheus://", "网易云": "orpheus://",
+        "酷狗": "kugou://", "酷狗音乐": "kugou://",
+        "qq": "tencent://", "腾讯qq": "tencent://",
+        "腾讯视频": "tenvideo://", "爱奇艺": "iqiyi://",
+        "bilibili": "bilibili://", "哔哩哔哩": "bilibili://",
+    }
+    fallback = _FALLBACK_PROTOCOLS.get(key)
+    if fallback:
+        try:
+            subprocess.Popen(f'cmd /c start "" "{fallback}"', shell=True)
+            return {"success": True, "message": f"已打开 {app_name}"}
+        except Exception as e:
+            return {"success": False, "message": f"无法打开 {app_name}: {e}"}
+
+    # ── Step 6: Last resort ──
     try:
-        cmd = f'cmd /c start "" "{app_name}"'
-        subprocess.Popen(cmd, shell=True)
+        subprocess.Popen(f'cmd /c start "" "{app_name}"', shell=True)
         return {"success": True, "message": f"已尝试打开 {app_name}"}
     except Exception as e:
         return {"success": False, "message": f"无法打开 {app_name}: 应用未找到。请确认路径或尝试从开始菜单手动启动。"}

@@ -1244,6 +1244,29 @@ setInterval(updateUptime, 1000);
 setInterval(updateMemoryStatus, 30000);
 checkServerHealth();
 setInterval(checkServerHealth, 15000);
+
+// Pre-warm speech recognition on first user interaction
+let _speechWarmed = false;
+function warmUpSpeech() {
+  if (_speechWarmed) return;
+  _speechWarmed = true;
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) return;
+  try {
+    const dummy = new SpeechRecognition();
+    dummy.continuous = false;
+    dummy.interimResults = false;
+    dummy.lang = 'zh-CN';
+    dummy.onresult = () => {};
+    dummy.onerror = () => {};
+    dummy.onend = () => {};
+    dummy.start();
+    setTimeout(() => { try { dummy.abort(); } catch(e) {} }, 200);
+  } catch(e) {}
+}
+document.addEventListener('click', warmUpSpeech, { once: true });
+document.addEventListener('keydown', warmUpSpeech, { once: true });
+
 render();
 
 </script>

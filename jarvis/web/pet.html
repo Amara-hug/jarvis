@@ -558,7 +558,8 @@ function startWakeWordListening() {
   rec.maxAlternatives = 3;
 
   rec.onresult = (event) => {
-    if (wakeWordCooldown || currentState !== STATE.IDLE) return;
+    // Allow wake word in IDLE and SPEAKING (to interrupt TTS)
+    if (wakeWordCooldown || (currentState !== STATE.IDLE && currentState !== STATE.SPEAKING)) return;
 
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
@@ -636,6 +637,13 @@ function releaseCooldown() {
 // ── Wake Word Handler ──────────────────────
 function onWakeWordDetected() {
   resetWakeWordBackoff();
+
+  // Interrupt TTS if currently speaking
+  if (currentState === STATE.SPEAKING) {
+    ttsAudio.pause();
+    ttsAudio.src = '';
+  }
+
   stopWakeWordListening();
   setState(STATE.WAKING);
   playChime();
@@ -814,6 +822,9 @@ async function processUserInput(text) {
         showPetText('（未收到回复）');
       }
 
+      // Start TTS + wake word listening concurrently (for interruption)
+      releaseCooldown();
+      setTimeout(startWakeWordListening, 300);
       speakText(fullText, () => {
         setState(STATE.IDLE);
         releaseCooldown();
@@ -1059,6 +1070,22 @@ async function checkReminders() {
 setInterval(checkReminders, 15000);
 checkServerHealth();
 setInterval(checkServerHealth, 15000);
+
+// Pre-warm speech recognition
+(function _warmSpeech() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) return;
+  try {
+    const dummy = new SpeechRecognition();
+    dummy.continuous = false;
+    dummy.lang = 'zh-CN';
+    dummy.onresult = () => {};
+    dummy.onerror = () => {};
+    dummy.onend = () => {};
+    dummy.start();
+    setTimeout(() => { try { dummy.abort(); } catch(e) {} }, 150);
+  } catch(e) {}
+})();
 
 setState(STATE.IDLE);
 setTimeout(startWakeWordListening, 1000);
