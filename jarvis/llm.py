@@ -160,10 +160,10 @@ class LLMClient:
             yield ("__done__", full_text)
         else:
             # No tool call — LLM responded directly
-            # Re-stream with streaming for consistency
-            api_messages.append({"role": "assistant", "content": msg.content})
-            yield msg.content
-            yield ("__done__", msg.content)
+            content = msg.content or ""
+            api_messages.append({"role": "assistant", "content": content})
+            yield content
+            yield ("__done__", content)
 
 
 # 懒初始化单例

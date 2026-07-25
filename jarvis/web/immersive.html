@@ -845,6 +845,12 @@ function toggleMic() {
   }
   if (currentState === STATE.THINKING || currentState === STATE.SPEAKING) return;
 
+  // Abort warm-up recognition if still active (prevents conflict)
+  if (_warmupRec) {
+    try { _warmupRec.abort(); } catch(e) {}
+    _warmupRec = null;
+  }
+
   if (!recognition) {
     recognition = initRecognition();
     if (!recognition) {
@@ -861,6 +867,12 @@ function toggleMic() {
     setState(STATE.LISTENING);
   } catch(e) {
     console.error('Mic error:', e);
+    // Retry after brief delay (browser may need time to release)
+    setTimeout(() => {
+      try {
+        if (recognition) { recognition.start(); isListening = true; setState(STATE.LISTENING); }
+      } catch(e2) { console.error('Mic retry error:', e2); }
+    }, 300);
   }
 }
 
@@ -1247,22 +1259,26 @@ setInterval(checkServerHealth, 15000);
 
 // Pre-warm speech recognition on first user interaction
 let _speechWarmed = false;
+let _warmupRec = null;
+
 function warmUpSpeech() {
   if (_speechWarmed) return;
   _speechWarmed = true;
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) return;
   try {
-    const dummy = new SpeechRecognition();
-    dummy.continuous = false;
-    dummy.interimResults = false;
-    dummy.lang = 'zh-CN';
-    dummy.onresult = () => {};
-    dummy.onerror = () => {};
-    dummy.onend = () => {};
-    dummy.start();
-    setTimeout(() => { try { dummy.abort(); } catch(e) {} }, 200);
-  } catch(e) {}
+    _warmupRec = new SpeechRecognition();
+    _warmupRec.continuous = false;
+    _warmupRec.interimResults = false;
+    _warmupRec.lang = 'zh-CN';
+    _warmupRec.onresult = () => {};
+    _warmupRec.onerror = () => {};
+    _warmupRec.onend = () => { _warmupRec = null; };
+    _warmupRec.start();
+    setTimeout(() => {
+      try { if (_warmupRec) { _warmupRec.abort(); _warmupRec = null; } } catch(e) {}
+    }, 200);
+  } catch(e) { _warmupRec = null; }
 }
 document.addEventListener('click', warmUpSpeech, { once: true });
 document.addEventListener('keydown', warmUpSpeech, { once: true });

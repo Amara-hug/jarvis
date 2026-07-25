@@ -17,8 +17,8 @@ class Config:
     USER_NAME: str = os.getenv("JARVIS_USER_NAME", "主人")
 
     # LLM — DeepSeek 模型
-    CORE_MODEL: str = "deepseek-chat"
-    LIGHT_MODEL: str = "deepseek-chat"
+    CORE_MODEL: str = "deepseek-v4-pro"
+    LIGHT_MODEL: str = "deepseek-v4-flash"
 
     # Memory
     CHROMA_PATH: str = str(PROJECT_ROOT / "chroma_data")

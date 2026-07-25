@@ -546,6 +546,12 @@ function startWakeWordListening() {
     return;
   }
 
+  // Abort warm-up if still active
+  if (_warmupRec) {
+    try { _warmupRec.abort(); } catch(e) {}
+    _warmupRec = null;
+  }
+
   if (wakeWordRecognition) {
     try { wakeWordRecognition.abort(); } catch (e) {}
     wakeWordRecognition = null;
@@ -660,6 +666,12 @@ let commandRecognition = null;
 function startCommandListening() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) { returnToIdle(); return; }
+
+  // Abort warm-up if still active
+  if (_warmupRec) {
+    try { _warmupRec.abort(); } catch(e) {}
+    _warmupRec = null;
+  }
 
   const rec = new SpeechRecognition();
   rec.continuous = false;
@@ -1072,19 +1084,20 @@ checkServerHealth();
 setInterval(checkServerHealth, 15000);
 
 // Pre-warm speech recognition
+let _warmupRec = null;
 (function _warmSpeech() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) return;
   try {
-    const dummy = new SpeechRecognition();
-    dummy.continuous = false;
-    dummy.lang = 'zh-CN';
-    dummy.onresult = () => {};
-    dummy.onerror = () => {};
-    dummy.onend = () => {};
-    dummy.start();
-    setTimeout(() => { try { dummy.abort(); } catch(e) {} }, 150);
-  } catch(e) {}
+    _warmupRec = new SpeechRecognition();
+    _warmupRec.continuous = false;
+    _warmupRec.lang = 'zh-CN';
+    _warmupRec.onresult = () => {};
+    _warmupRec.onerror = () => {};
+    _warmupRec.onend = () => { _warmupRec = null; };
+    _warmupRec.start();
+    setTimeout(() => { try { if (_warmupRec) { _warmupRec.abort(); _warmupRec = null; } } catch(e) {} }, 150);
+  } catch(e) { _warmupRec = null; }
 })();
 
 setState(STATE.IDLE);
