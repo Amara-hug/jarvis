@@ -336,21 +336,20 @@ class JarvisDesktopApp:
         self._server_thread = threading.Thread(target=self._start_server, daemon=True)
         self._server_thread.start()
 
-        # 3. Wait for server to be ready
-        if not self._wait_for_server():
-            print("ERROR: Server failed to start within 10 seconds")
-            sys.exit(1)
-
-        # 4. Start tray icon in daemon thread
+        # 3. Start tray + hotkey in parallel while waiting for server
         if HAS_TRAY:
             tray_thread = threading.Thread(target=self._create_tray_icon, daemon=True)
             tray_thread.start()
 
-        # 5. Register global hotkey
         if HAS_PYNPUT:
             self._register_hotkey()
 
-        # 6. Launch windows (blocks until all windows destroyed)
+        # 4. Wait for server to be ready (reduced timeout)
+        if not self._wait_for_server(timeout=5.0):
+            print("ERROR: Server failed to start within 5 seconds")
+            sys.exit(1)
+
+        # 5. Launch windows (blocks until all windows destroyed)
         try:
             self._create_windows()
         except KeyboardInterrupt:

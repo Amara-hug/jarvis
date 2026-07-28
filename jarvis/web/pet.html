@@ -6,10 +6,13 @@
 <title>J.A.R.V.I.S. Pet</title>
 <style>
   :root {
-    --holo: #00d4ff;
-    --holo-glow: rgba(0, 212, 255, 0.5);
-    --holo-dim: rgba(0, 212, 255, 0.2);
+    --cyan: #00d4ff;
+    --cyan-glow: rgba(0, 212, 255, 0.45);
+    --cyan-dim: rgba(0, 212, 255, 0.15);
+    --cyan-faint: rgba(0, 212, 255, 0.06);
     --bg: #050510;
+    --danger: #e06060;
+    --success: #00ff88;
   }
 
   * { margin:0; padding:0; box-sizing:border-box; }
@@ -17,230 +20,183 @@
   body {
     background: var(--bg);
     overflow: hidden;
-    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
-    width: 100vw;
-    height: 100vh;
-    user-select: none;
-    -webkit-user-select: none;
+    font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+    width: 100vw; height: 100vh;
+    user-select: none; -webkit-user-select: none;
     cursor: default;
     -webkit-app-region: drag;
   }
 
   canvas#petCore {
-    position: fixed;
-    top: 0; left: 0;
+    position: fixed; inset: 0;
     width: 100%; height: 100%;
     z-index: 1;
   }
 
+  /* ── Wake Flash ──────────────────────────── */
   .wake-flash {
-    position: fixed;
-    top: 0; left: 0;
-    width: 100%; height: 100%;
-    z-index: 5;
-    pointer-events: none;
-    background: radial-gradient(circle at center, rgba(0,212,255,0.4), transparent 70%);
-    opacity: 0;
-    transition: opacity 0.15s;
+    position: fixed; inset: 0;
+    z-index: 5; pointer-events: none;
+    background: radial-gradient(circle at center, rgba(0,212,255,0.35), transparent 70%);
+    opacity: 0; transition: opacity 0.12s;
   }
   .wake-flash.active { opacity: 1; }
 
-  .pet-hud {
-    position: fixed;
+  /* ── HUD ──────────────────────────────────── */
+  .pet-hud-time {
+    position: fixed; top: 7px; left: 12px;
+    z-index: 10; pointer-events: none;
+    font-size: 10px; color: var(--cyan);
+    opacity: 0.65; letter-spacing: 1.5px;
+    text-shadow: 0 0 5px var(--cyan-glow);
+  }
+
+  .status-dot {
+    position: fixed; top: 8px; right: 12px;
     z-index: 10;
-    pointer-events: none;
-    font-size: 10px;
-    color: var(--holo);
-    opacity: 0.7;
-    text-shadow: 0 0 6px var(--holo-glow);
-  }
-  .pet-hud .time {
-    position: fixed;
-    top: 6px;
-    left: 10px;
-    letter-spacing: 1px;
-  }
-  .pet-hud .status-dot {
-    position: fixed;
-    top: 8px;
-    right: 10px;
     width: 5px; height: 5px;
-    background: #00ff88;
+    background: var(--success);
     border-radius: 50%;
-    box-shadow: 0 0 6px #00ff88;
+    box-shadow: 0 0 5px var(--success);
     transition: background 0.3s, box-shadow 0.3s;
   }
-  .status-dot.waking {
-    background: #fff;
-    box-shadow: 0 0 12px #fff;
-  }
-  .status-dot.listening {
-    background: #e06060;
-    box-shadow: 0 0 8px #e06060;
-    animation: dotPulseFast 0.6s infinite;
-  }
-  .status-dot.thinking {
-    background: #00d4ff;
-    box-shadow: 0 0 8px #00d4ff;
-    animation: dotPulseFast 0.3s infinite;
-  }
-  .status-dot.speaking {
-    background: #00d4ff;
-    box-shadow: 0 0 10px #00d4ff;
-  }
-  .status-dot.error {
-    background: #888;
-    box-shadow: 0 0 4px #888;
-  }
-  @keyframes dotPulseFast {
+  .status-dot.waking    { background: #fff;        box-shadow: 0 0 10px #fff; }
+  .status-dot.listening { background: var(--danger); box-shadow: 0 0 7px var(--danger); animation: dotFast 0.6s infinite; }
+  .status-dot.thinking  { background: var(--cyan);   box-shadow: 0 0 7px var(--cyan);  animation: dotFast 0.3s infinite; }
+  .status-dot.speaking  { background: var(--cyan);   box-shadow: 0 0 9px var(--cyan); }
+  .status-dot.error     { background: #666;          box-shadow: 0 0 3px #666; }
+  @keyframes dotFast {
     0%,100% { opacity: 1; }
-    50% { opacity: 0.2; }
+    50% { opacity: 0.15; }
   }
 
+  /* ── Text Overlay ─────────────────────────── */
   .pet-text-overlay {
-    position: fixed;
-    bottom: 28px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 10;
-    pointer-events: none;
-    font-size: 9px;
-    color: var(--holo);
-    max-width: 180px;
-    text-align: center;
-    opacity: 0;
-    transition: opacity 0.3s;
-    text-shadow: 0 0 6px var(--holo-glow);
-    line-height: 1.4;
+    position: fixed; bottom: 30px;
+    left: 50%; transform: translateX(-50%);
+    z-index: 10; pointer-events: none;
+    font-size: 9px; color: var(--cyan);
+    max-width: 175px; text-align: center;
+    opacity: 0; transition: opacity 0.3s;
+    text-shadow: 0 0 5px var(--cyan-glow);
+    line-height: 1.4; letter-spacing: 0.5px;
   }
-  .pet-text-overlay.visible { opacity: 0.8; }
+  .pet-text-overlay.visible { opacity: 0.75; }
 
+  /* ── Buttons ──────────────────────────────── */
   .pet-buttons {
-    position: fixed;
-    z-index: 20;
-    bottom: 4px;
-    right: 4px;
-    display: flex;
-    gap: 3px;
-    opacity: 0;
-    transition: opacity 0.3s;
+    position: fixed; z-index: 20;
+    bottom: 5px; right: 5px;
+    display: flex; gap: 4px;
+    opacity: 0; transition: opacity 0.3s;
   }
   body:hover .pet-buttons { opacity: 0.8; }
 
   .pet-btn {
     -webkit-app-region: no-drag;
-    width: 18px; height: 18px;
+    width: 20px; height: 20px;
     border-radius: 50%;
-    border: 1px solid rgba(0,212,255,0.25);
-    background: rgba(0,20,40,0.5);
-    color: var(--holo);
-    font-size: 9px;
+    border: 1px solid rgba(0, 212, 255, 0.2);
+    background: rgba(0, 16, 32, 0.45);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    color: var(--cyan);
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display: flex; align-items: center; justify-content: center;
     transition: all 0.3s;
-    line-height: 1;
-    padding: 0;
+    line-height: 1; padding: 0;
+  }
+  .pet-btn svg {
+    width: 10px; height: 10px;
+    pointer-events: none;
   }
   .pet-btn:hover {
-    border-color: var(--holo);
-    box-shadow: 0 0 8px var(--holo-dim);
-    background: rgba(0,40,80,0.7);
-    opacity: 1;
+    border-color: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan-dim);
+    background: rgba(0, 36, 72, 0.6);
   }
+  .pet-btn.btn-exit:hover {
+    border-color: var(--danger);
+    box-shadow: 0 0 10px rgba(224, 96, 96, 0.3);
+    background: rgba(50, 8, 8, 0.6);
+  }
+  .pet-btn.btn-exit:hover svg { color: var(--danger); }
 
+  /* ── Context Menu ─────────────────────────── */
   .pet-context-menu {
-    position: fixed;
-    z-index: 50;
-    background: rgba(0,16,32,0.95);
-    border: 1px solid var(--holo-dim);
-    border-radius: 6px;
-    padding: 4px 0;
-    min-width: 120px;
-    display: none;
+    position: fixed; z-index: 50;
+    background: rgba(0, 14, 28, 0.94);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--cyan-dim);
+    border-radius: 6px; padding: 4px 0;
+    min-width: 120px; display: none;
     font-size: 11px;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+    box-shadow: 0 4px 24px rgba(0,0,0,0.5);
   }
   .pet-context-menu .menu-item {
-    padding: 6px 14px;
-    cursor: pointer;
-    color: var(--holo);
+    padding: 6px 14px; cursor: pointer;
+    color: var(--cyan);
     -webkit-app-region: no-drag;
     transition: background 0.2s;
   }
-  .pet-context-menu .menu-item:hover { background: rgba(0,40,80,0.8); }
+  .pet-context-menu .menu-item:hover { background: rgba(0, 40, 80, 0.7); }
 
-  /* Notifications */
+  /* ── Notifications ────────────────────────── */
   .pet-notif-stack {
-    position: fixed;
-    top: 22px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 25;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
+    position: fixed; top: 22px;
+    left: 50%; transform: translateX(-50%);
+    z-index: 25; display: flex;
+    flex-direction: column; gap: 3px;
     pointer-events: none;
   }
   .pet-notif-item {
-    font-size: 9px;
-    color: var(--holo);
-    background: rgba(0,20,40,0.9);
-    padding: 3px 8px;
-    border-radius: 6px;
-    border: 1px solid var(--holo-dim);
+    font-size: 9px; color: var(--cyan);
+    background: rgba(0, 14, 28, 0.88);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 3px 8px; border-radius: 6px;
+    border: 1px solid var(--cyan-dim);
     animation: notifIn 0.3s ease-out;
-    text-align: center;
-    max-width: 180px;
-    white-space: nowrap;
-    overflow: hidden;
+    text-align: center; max-width: 175px;
+    white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis;
   }
   .pet-notif-item.removing { opacity: 0; transform: translateY(-8px); transition: opacity 0.25s, transform 0.25s; }
   .pet-notif-badge {
-    position: fixed;
-    top: 4px;
-    right: 22px;
+    position: fixed; top: 4px; right: 24px;
     z-index: 25;
     width: 14px; height: 14px;
     border-radius: 50%;
-    background: #e06060;
-    color: #fff;
-    font-size: 8px;
-    display: none;
-    align-items: center;
+    background: var(--danger);
+    color: #fff; font-size: 8px;
+    display: none; align-items: center;
     justify-content: center;
-    pointer-events: none;
-    font-weight: bold;
+    pointer-events: none; font-weight: bold;
   }
   .pet-notif-badge.show { display: flex; }
-  @keyframes notifIn { from { opacity:0; transform: translateY(-8px); } to { opacity:1; transform: translateY(0); } }
+  @keyframes notifIn { from { opacity:0; transform: translateY(-6px); } to { opacity:1; transform: translateY(0); } }
 
-  /* Text input */
+  /* ── Text Input ───────────────────────────── */
   .pet-input-bar {
-    position: fixed;
-    bottom: 38px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 22;
-    pointer-events: auto;
+    position: fixed; bottom: 38px;
+    left: 50%; transform: translateX(-50%);
+    z-index: 22; pointer-events: auto;
     display: none;
   }
   .pet-input-bar.visible { display: flex; }
   .pet-input-bar input {
-    background: rgba(0,20,40,0.92);
-    border: 1px solid var(--holo-dim);
-    border-radius: 10px;
-    padding: 5px 10px;
-    color: var(--holo);
-    font-size: 10px;
-    width: 155px;
-    outline: none;
-    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    background: rgba(0, 14, 28, 0.9);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid var(--cyan-dim);
+    border-radius: 10px; padding: 5px 10px;
+    color: var(--cyan); font-size: 10px;
+    width: 155px; outline: none;
+    font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
     -webkit-app-region: no-drag;
   }
-  .pet-input-bar input:focus { border-color: var(--holo); box-shadow: 0 0 7px var(--holo-dim); }
+  .pet-input-bar input:focus { border-color: var(--cyan); box-shadow: 0 0 7px var(--cyan-dim); }
 </style>
 </head>
 <body>
@@ -248,18 +204,26 @@
 <canvas id="petCore"></canvas>
 <div class="wake-flash" id="wakeFlash"></div>
 
-<div class="pet-hud">
-  <div class="time" id="petTime">00:00</div>
-  <div class="status-dot" id="petStatusDot" title="就绪"></div>
-</div>
+<div class="pet-hud-time" id="petTime">00:00</div>
+<div class="status-dot" id="petStatusDot" title="就绪"></div>
 
 <div class="pet-text-overlay" id="petTextOverlay"></div>
 <div class="pet-notif-stack" id="petNotifStack"></div>
 <div class="pet-notif-badge" id="petNotifBadge">0</div>
 
 <div class="pet-buttons" id="petButtons">
-  <button class="pet-btn" id="btnExpand" title="展开完整界面" onclick="expandToImmersive()">+</button>
-  <button class="pet-btn" id="btnExit" title="退出" onclick="exitApp()">x</button>
+  <button class="pet-btn" id="btnExpand" title="展开完整界面" onclick="expandToImmersive()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+      <line x1="5" y1="12" x2="19" y2="12"/>
+      <line x1="12" y1="5" x2="12" y2="19"/>
+    </svg>
+  </button>
+  <button class="pet-btn btn-exit" id="btnExit" title="退出" onclick="exitApp()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+      <line x1="6" y1="6" x2="18" y2="18"/>
+      <line x1="18" y1="6" x2="6" y2="18"/>
+    </svg>
+  </button>
 </div>
 
 <div class="pet-input-bar" id="petInputBar">
@@ -287,7 +251,6 @@ let t = 0;
 
 // ── Particles ──────────────────────────────
 const MAX_PARTICLES = 100;
-const TRAIL_LENGTH = 2;
 let particles = [];
 
 function spawnParticle(bright) {
@@ -298,12 +261,12 @@ function spawnParticle(bright) {
     y: cy + Math.sin(angle) * dist,
     vx: (Math.random() - 0.5) * 0.3,
     vy: (Math.random() - 0.5) * 0.3 - 0.1,
-    size: 0.3 + Math.random() * 1.2,
+    size: 0.4 + Math.random() * 1.4,
     alpha: bright ? 0.4 + Math.random() * 0.5 : 0.1 + Math.random() * 0.25,
     life: Math.random(),
     maxLife: 0.3 + Math.random() * 0.7,
     hue: 190 + Math.random() * 20,
-    trail: [],
+    pulse: Math.random() * Math.PI * 2,
   };
 }
 
@@ -329,21 +292,38 @@ window.addEventListener('resize', () => {
   initParticles();
 });
 
-// ── Pet Data Streams ─────────────────────
-let petDataStreams = null;
-function drawPetDataStreams() {
-  if (!petDataStreams) {
-    petDataStreams = [];
-    for (let i = 0; i < 4; i++) {
-      petDataStreams.push({ x: Math.random() * 300, y: -10, speed: 0.2 + Math.random() * 0.4, text: Math.random() > 0.5 ? '01' : '10', alpha: 0.02 + Math.random() * 0.04 });
+// ── Pet Energy Motes ─────────────────────
+let petMotes = null;
+function drawPetMotes() {
+  if (!petMotes) {
+    petMotes = [];
+    for (let i = 0; i < 12; i++) {
+      petMotes.push({
+        x: Math.random() * 300, y: Math.random() * 300,
+        baseX: Math.random() * 300,
+        size: 0.3 + Math.random() * 0.9,
+        alpha: 0.02 + Math.random() * 0.05,
+        hue: 190 + Math.random() * 20,
+        speed: 0.1 + Math.random() * 0.25,
+        phase: Math.random() * Math.PI * 2,
+        driftAmp: 0.2 + Math.random() * 0.5,
+      });
     }
   }
-  ctx.font = '7px monospace';
-  for (const s of petDataStreams) {
-    s.y += s.speed;
-    if (s.y > H + 20) { s.y = -10; s.x = Math.random() * W; }
-    ctx.fillStyle = `rgba(0,200,240,${s.alpha})`;
-    ctx.fillText(s.text, s.x, s.y);
+  const active = currentState !== STATE.IDLE;
+  const alphaMul = active ? 2.5 : 1;
+  for (const m of petMotes) {
+    m.y -= m.speed;
+    m.x = m.baseX + Math.sin(t * 0.01 + m.phase) * m.driftAmp;
+    if (m.y < -15) { m.y = H + 15; m.baseX = Math.random() * W; }
+    const a = m.alpha * alphaMul;
+    const grad = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.size * 2.5);
+    grad.addColorStop(0, `hsla(${m.hue}, 90%, 75%, ${a})`);
+    grad.addColorStop(1, `hsla(${m.hue}, 70%, 50%, 0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.size * 2.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
@@ -466,23 +446,17 @@ function drawParticles() {
     if (p.y < -30) p.y = H + 30;
     if (p.y > H + 30) p.y = -30;
 
-    // Trail
-    p.trail.push({ x: p.x, y: p.y });
-    if (p.trail.length > TRAIL_LENGTH) p.trail.shift();
-    for (let ti = 1; ti < p.trail.length; ti++) {
-      const tAlpha = p.alpha * fade * (ti / p.trail.length) * 0.2;
-      ctx.strokeStyle = `hsla(${p.hue}, 80%, 70%, ${tAlpha})`;
-      ctx.lineWidth = p.size * 0.35;
-      ctx.beginPath();
-      ctx.moveTo(p.trail[ti - 1].x, p.trail[ti - 1].y);
-      ctx.lineTo(p.trail[ti].x, p.trail[ti].y);
-      ctx.stroke();
-    }
-    if (p.life === 0) p.trail = [];
-
-    ctx.fillStyle = `hsla(${p.hue}, 80%, 70%, ${p.alpha * fade})`;
+    // Draw as glowing sphere (no trails)
+    const pulseSize = 1 + Math.sin(t * 0.05 + p.pulse) * 0.3;
+    const r = p.size * pulseSize * (currentState === STATE.IDLE ? 1 : 1.6);
+    const alpha = p.alpha * fade;
+    const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+    grad.addColorStop(0, `hsla(${p.hue}, 90%, 80%, ${alpha})`);
+    grad.addColorStop(0.3, `hsla(${p.hue}, 80%, 60%, ${alpha * 0.6})`);
+    grad.addColorStop(1, `hsla(${p.hue}, 70%, 50%, 0)`);
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -548,7 +522,7 @@ const MAX_BACKOFF_MS = 30000;
 
 function getBackoffDelay() {
   const base = Math.min(1000 * Math.pow(1.5, wakeWordRetryCount), MAX_BACKOFF_MS);
-  return base + Math.random() * 500; // add jitter
+  return base + Math.random() * 500;
 }
 
 function resetWakeWordBackoff() {
@@ -583,12 +557,6 @@ function startWakeWordListening() {
     return;
   }
 
-  // Abort warm-up if still active
-  if (_warmupRec) {
-    try { _warmupRec.abort(); } catch(e) {}
-    _warmupRec = null;
-  }
-
   if (wakeWordRecognition) {
     try { wakeWordRecognition.abort(); } catch (e) {}
     wakeWordRecognition = null;
@@ -601,7 +569,6 @@ function startWakeWordListening() {
   rec.maxAlternatives = 3;
 
   rec.onresult = (event) => {
-    // Allow wake word in IDLE and SPEAKING (to interrupt TTS)
     if (wakeWordCooldown || (currentState !== STATE.IDLE && currentState !== STATE.SPEAKING)) return;
 
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -630,7 +597,6 @@ function startWakeWordListening() {
     if (err === 'not-allowed') {
       document.getElementById('petStatusDot').classList.add('error');
       document.getElementById('petStatusDot').title = '麦克风被拒绝';
-      // Wait 60s before retry — user may need time to grant permission
       setTimeout(startWakeWordListening, 60000);
       return;
     }
@@ -640,14 +606,14 @@ function startWakeWordListening() {
       let delay;
       switch (err) {
         case 'network':
-          delay = Math.min(getBackoffDelay() * 2, MAX_BACKOFF_MS); // network errors: double the backoff
+          delay = Math.min(getBackoffDelay() * 2, MAX_BACKOFF_MS);
           break;
         case 'no-speech':
-          delay = 500; // quick retry for no speech
-          wakeWordRetryCount = Math.max(0, wakeWordRetryCount - 1); // don't penalize no-speech
+          delay = 500;
+          wakeWordRetryCount = Math.max(0, wakeWordRetryCount - 1);
           break;
         case 'aborted':
-          delay = 500; // normal abort, quick restart
+          delay = 500;
           break;
         default:
           delay = getBackoffDelay();
@@ -681,7 +647,6 @@ function releaseCooldown() {
 function onWakeWordDetected() {
   resetWakeWordBackoff();
 
-  // Interrupt TTS if currently speaking
   if (currentState === STATE.SPEAKING) {
     ttsAudio.pause();
     ttsAudio.src = '';
@@ -703,12 +668,6 @@ let commandRecognition = null;
 function startCommandListening() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) { returnToIdle(); return; }
-
-  // Abort warm-up if still active
-  if (_warmupRec) {
-    try { _warmupRec.abort(); } catch(e) {}
-    _warmupRec = null;
-  }
 
   const rec = new SpeechRecognition();
   rec.continuous = false;
@@ -871,7 +830,6 @@ async function processUserInput(text) {
         showPetText('（未收到回复）');
       }
 
-      // Start TTS + wake word listening concurrently (for interruption)
       releaseCooldown();
       setTimeout(startWakeWordListening, 300);
       speakText(fullText, () => {
@@ -880,16 +838,15 @@ async function processUserInput(text) {
         setTimeout(startWakeWordListening, 500);
       });
 
-      return; // success — exit retry loop
+      return;
 
     } catch (e) {
       lastError = e;
       console.error(`Chat error (attempt ${attempt + 1}/${maxRetries + 1}):`, e);
-      if (attempt < maxRetries) continue; // retry
+      if (attempt < maxRetries) continue;
     }
   }
 
-  // All retries exhausted
   console.error('Chat failed after retries:', lastError);
   showPetNotification('连接失败，请检查服务是否运行', 5000);
   showPetText('连接失败');
@@ -960,12 +917,11 @@ document.addEventListener('mouseup', (e) => {
   if (clickCount === 1) {
     clickTimer = setTimeout(() => {
       clickCount = 0;
-      expandToImmersive(); // Single click → expand
+      expandToImmersive();
     }, 300);
   } else if (clickCount === 2) {
     clearTimeout(clickTimer);
     clickCount = 0;
-    // Double click → direct voice in pet
     if (currentState === STATE.IDLE) {
       onWakeWordDetected();
     }
@@ -974,7 +930,6 @@ document.addEventListener('mouseup', (e) => {
 
 // ── Keyboard input ──────────────────────────
 document.addEventListener('keydown', (e) => {
-  // Hide input on Escape
   if (e.key === 'Escape') {
     const bar = document.getElementById('petInputBar');
     if (bar.classList.contains('visible')) {
@@ -984,7 +939,6 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
-  // Enter sends
   if (e.key === 'Enter') {
     const bar = document.getElementById('petInputBar');
     if (bar.classList.contains('visible')) {
@@ -993,7 +947,6 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
-  // Typing shows input in IDLE
   if (currentState === STATE.IDLE && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
     const bar = document.getElementById('petInputBar');
     const input = document.getElementById('petTextInput');
@@ -1081,7 +1034,7 @@ function render() {
   if (t > 100000) t = 0;
   resize();
   ctx.clearRect(0, 0, W, H);
-  drawPetDataStreams();
+  drawPetMotes();
   drawParticles();
   drawCore();
   requestAnimationFrame(render);
@@ -1089,10 +1042,15 @@ function render() {
 
 // ── Init ────────────────────────────────────
 resize();
-initParticles();
 updatePetClock();
 setInterval(updatePetClock, 10000);
 setInterval(savePetPosition, 5000);
+
+// Defer heavy init for fast first paint
+setTimeout(() => {
+  initParticles();
+  render();
+}, 50);
 
 // ── Hourly chime ────────────────────────────
 function scheduleHourlyChime() {
@@ -1121,26 +1079,8 @@ setInterval(checkReminders, 15000);
 checkServerHealth();
 setInterval(checkServerHealth, 15000);
 
-// Pre-warm speech recognition
-let _warmupRec = null;
-(function _warmSpeech() {
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) return;
-  try {
-    _warmupRec = new SpeechRecognition();
-    _warmupRec.continuous = false;
-    _warmupRec.lang = 'zh-CN';
-    _warmupRec.onresult = () => {};
-    _warmupRec.onerror = () => {};
-    _warmupRec.onend = () => { _warmupRec = null; };
-    _warmupRec.start();
-    setTimeout(() => { try { if (_warmupRec) { _warmupRec.abort(); _warmupRec = null; } } catch(e) {} }, 150);
-  } catch(e) { _warmupRec = null; }
-})();
-
 setState(STATE.IDLE);
-setTimeout(startWakeWordListening, 1000);
-render();
+setTimeout(startWakeWordListening, 300);
 </script>
 </body>
 </html>

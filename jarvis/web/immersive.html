@@ -6,10 +6,15 @@
 <title>J.A.R.V.I.S.</title>
 <style>
   :root {
-    --holo: #00d4ff;
-    --holo-glow: rgba(0, 212, 255, 0.5);
-    --holo-dim: rgba(0, 212, 255, 0.2);
+    --cyan: #00d4ff;
+    --cyan-glow: rgba(0, 212, 255, 0.45);
+    --cyan-dim: rgba(0, 212, 255, 0.15);
+    --cyan-faint: rgba(0, 212, 255, 0.06);
     --bg: #050510;
+    --panel-bg: rgba(0, 16, 32, 0.55);
+    --danger: #e06060;
+    --success: #00ff88;
+    --warn: #ffaa00;
   }
 
   * { margin:0; padding:0; box-sizing:border-box; }
@@ -17,372 +22,434 @@
   body {
     background: var(--bg);
     overflow: hidden;
-    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
-    width: 100vw;
-    height: 100vh;
-    user-select: none;
-    -webkit-user-select: none;
+    font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+    width: 100vw; height: 100vh;
+    user-select: none; -webkit-user-select: none;
     cursor: default;
   }
 
+  /* ── Boot Screen ─────────────────────────── */
+  .boot-screen {
+    position: fixed; inset: 0;
+    z-index: 100;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.5s ease, visibility 0.5s ease;
+  }
+  .boot-screen.hidden {
+    opacity: 0; visibility: hidden; pointer-events: none;
+  }
+  .boot-ring {
+    width: 80px; height: 80px;
+    margin-bottom: 28px;
+  }
+  .boot-ring svg { width: 100%; height: 100%; }
+  .boot-title {
+    font-size: 20px; font-weight: 300;
+    letter-spacing: 6px;
+    color: var(--cyan);
+    text-shadow: 0 0 20px var(--cyan-glow);
+    margin-bottom: 10px;
+  }
+  .boot-sub {
+    font-size: 11px;
+    color: rgba(0, 212, 255, 0.4);
+    letter-spacing: 3px;
+  }
+  .boot-progress {
+    margin-top: 24px;
+    width: 120px; height: 1px;
+    background: rgba(0, 212, 255, 0.1);
+    position: relative;
+    overflow: hidden;
+  }
+  .boot-progress::after {
+    content: '';
+    position: absolute; left: 0; top: 0;
+    width: 40%; height: 100%;
+    background: var(--cyan);
+    animation: bootBar 0.9s ease-in-out infinite;
+  }
+  @keyframes bootBar {
+    0% { left: -40%; }
+    100% { left: 100%; }
+  }
+
+  /* ── Canvas ──────────────────────────────── */
   canvas#core {
-    position: fixed;
-    top: 0; left: 0;
+    position: fixed; inset: 0;
     width: 100%; height: 100%;
     z-index: 1;
   }
 
-  /* Scanline overlay */
+  /* ── Scanlines ───────────────────────────── */
   .scanlines {
-    position: fixed;
-    top: 0; left: 0;
-    width: 100%; height: 100%;
-    z-index: 2;
-    pointer-events: none;
+    position: fixed; inset: 0;
+    z-index: 2; pointer-events: none;
     background: repeating-linear-gradient(
       0deg,
-      transparent,
-      transparent 2px,
-      rgba(0, 212, 255, 0.02) 2px,
-      rgba(0, 212, 255, 0.02) 4px
+      transparent, transparent 2px,
+      rgba(0, 212, 255, 0.015) 2px,
+      rgba(0, 212, 255, 0.015) 4px
     );
   }
-  .scanlines::after {
-    content: '';
-    position: absolute;
-    top: -100%;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: linear-gradient(180deg, transparent 0%, rgba(0,212,255,0.03) 50%, transparent 100%);
-    animation: scan 6s linear infinite;
-  }
-  @keyframes scan {
-    from { top: -100%; }
-    to { top: 100%; }
+
+  /* ── Vignette ────────────────────────────── */
+  .vignette {
+    position: fixed; inset: 0;
+    z-index: 3; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(5,5,16,0.7) 100%);
   }
 
-  /* HUD elements */
+  /* ── Corner Brackets ─────────────────────── */
+  .corner {
+    position: fixed; z-index: 8; pointer-events: none;
+    width: 50px; height: 50px;
+  }
+  .corner::before, .corner::after {
+    content: ''; position: absolute;
+    background: rgba(0, 212, 255, 0.25);
+  }
+  .corner-tl { top: 20px; left: 20px; }
+  .corner-tl::before { top:0; left:0; width:16px; height:1px; }
+  .corner-tl::after  { top:0; left:0; width:1px; height:16px; }
+  .corner-tr { top: 20px; right: 20px; }
+  .corner-tr::before { top:0; right:0; width:16px; height:1px; }
+  .corner-tr::after  { top:0; right:0; width:1px; height:16px; }
+  .corner-bl { bottom: 20px; left: 20px; }
+  .corner-bl::before { bottom:0; left:0; width:16px; height:1px; }
+  .corner-bl::after  { bottom:0; left:0; width:1px; height:16px; }
+  .corner-br { bottom: 20px; right: 20px; }
+  .corner-br::before { bottom:0; right:0; width:16px; height:1px; }
+  .corner-br::after  { bottom:0; right:0; width:1px; height:16px; }
+
+  /* ── HUD ──────────────────────────────────── */
   .hud {
-    position: fixed;
-    z-index: 10;
-    pointer-events: none;
-    text-shadow: 0 0 10px var(--holo-glow), 0 0 30px var(--holo-dim);
-    color: var(--holo);
+    position: fixed; z-index: 10; pointer-events: none;
+    text-shadow: 0 0 10px var(--cyan-glow), 0 0 30px var(--cyan-dim);
+    color: var(--cyan);
   }
-
   .hud-time {
-    top: 30px; left: 40px;
-    font-size: clamp(16px, 2vw, 22px);
-    font-weight: 300;
-    letter-spacing: 2px;
-    opacity: 0.8;
+    top: 34px; left: 52px;
+    font-size: clamp(15px, 1.8vw, 20px);
+    font-weight: 300; letter-spacing: 3px;
+    opacity: 0.85;
   }
-  .hud-time .date { font-size: 0.55em; opacity: 0.6; display: block; }
+  .hud-time .date {
+    font-size: 0.5em; opacity: 0.45;
+    display: block; letter-spacing: 1.5px;
+  }
 
   .hud-status {
-    top: 30px; right: 40px;
+    top: 34px; right: 52px;
     text-align: right;
-    font-size: clamp(11px, 1.2vw, 13px);
-    opacity: 0.7;
-    line-height: 1.8;
+    font-size: clamp(10px, 1.1vw, 12px);
+    opacity: 0.6; line-height: 2;
+    letter-spacing: 1px;
   }
   .hud-status .dot {
     display: inline-block;
-    width: 6px; height: 6px;
-    background: #00ff88;
+    width: 5px; height: 5px;
+    background: var(--success);
     border-radius: 50%;
-    margin-right: 4px;
-    box-shadow: 0 0 8px #00ff88;
+    margin-right: 5px;
+    box-shadow: 0 0 6px var(--success);
     animation: dotPulse 3s infinite;
   }
   @keyframes dotPulse {
     0%,100% { opacity: 1; }
-    50% { opacity: 0.3; }
+    50% { opacity: 0.25; }
   }
 
-  /* Voice toggle */
   .voice-btn {
-    pointer-events: auto;
-    cursor: pointer;
+    pointer-events: auto; cursor: pointer;
     background: none;
-    border: 1px solid var(--holo-dim);
-    color: var(--holo);
-    padding: 4px 10px;
-    border-radius: 12px;
-    font-size: 12px;
-    margin-left: 8px;
-    transition: all 0.3s;
+    border: 1px solid var(--cyan-dim);
+    color: var(--cyan); padding: 2px 8px;
+    border-radius: 10px; font-size: 10px;
+    margin-left: 6px; transition: all 0.3s;
   }
-  .voice-btn:hover { border-color: var(--holo); box-shadow: 0 0 10px var(--holo-dim); }
-  .voice-btn.muted { opacity: 0.4; }
+  .voice-btn:hover { border-color: var(--cyan); box-shadow: 0 0 8px var(--cyan-dim); }
+  .voice-btn.muted { opacity: 0.3; }
 
-  /* Chat history */
+  /* ── Chat ─────────────────────────────────── */
   .chat-container {
     position: fixed;
-    top: 100px;
-    bottom: 200px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: min(65vw, 800px);
+    top: 110px; bottom: 210px;
+    left: 50%; transform: translateX(-50%);
+    width: min(62vw, 780px);
     z-index: 10;
     overflow-y: auto;
     scroll-behavior: smooth;
-    padding: 10px 0;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
+    padding: 8px 0;
+    scrollbar-width: none; -ms-overflow-style: none;
   }
   .chat-container::-webkit-scrollbar { display: none; }
 
   .chat-msg {
-    margin: 14px 0;
-    padding: 12px 20px;
-    border-radius: 14px;
-    max-width: 85%;
-    animation: msgIn 0.35s ease-out;
+    margin: 12px 0;
+    padding: 14px 22px;
+    border-radius: 12px;
+    max-width: 88%;
+    animation: msgIn 0.4s ease-out;
     word-wrap: break-word;
-    line-height: 1.7;
-    letter-spacing: 0.5px;
+    line-height: 1.75;
+    letter-spacing: 0.4px;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
   .chat-msg.user {
     margin-left: auto;
-    background: rgba(0, 180, 220, 0.06);
-    border: 1px solid rgba(0,212,255,0.12);
-    color: rgba(0,200,240,0.8);
-    font-size: 14px;
+    background: rgba(0, 180, 220, 0.05);
+    border: 1px solid rgba(0, 212, 255, 0.1);
+    border-right: 2px solid rgba(0, 212, 255, 0.2);
+    color: rgba(0, 190, 230, 0.75);
+    font-size: 13px;
     text-align: right;
-    text-shadow: 0 0 6px var(--holo-dim);
+    border-radius: 12px 4px 12px 12px;
   }
   .chat-msg.jarvis {
     margin-right: auto;
-    color: var(--holo);
-    font-size: clamp(14px, 1.8vw, 17px);
-    text-shadow: 0 0 12px var(--holo-glow);
-    background: rgba(0, 20, 40, 0.4);
-    border: 1px solid rgba(0,212,255,0.08);
+    color: var(--cyan);
+    font-size: clamp(14px, 1.7vw, 16px);
+    text-shadow: 0 0 10px var(--cyan-glow);
+    background: var(--panel-bg);
+    border: 1px solid rgba(0, 212, 255, 0.06);
+    border-left: 2px solid rgba(0, 212, 255, 0.25);
+    border-radius: 4px 12px 12px 12px;
   }
   .chat-msg.jarvis.streaming {
-    border-color: var(--holo-dim);
-    box-shadow: 0 0 12px var(--holo-dim);
+    border-left-color: var(--cyan);
+    box-shadow: 0 0 14px var(--cyan-dim), inset 0 0 20px var(--cyan-faint);
   }
   .chat-msg .msg-time {
-    font-size: 9px;
-    opacity: 0.35;
-    margin-top: 6px;
+    font-size: 8px; opacity: 0.3;
+    margin-top: 5px; letter-spacing: 1px;
+  }
+  @keyframes msgIn {
+    from { opacity:0; transform: translateY(10px); }
+    to { opacity:1; transform: translateY(0); }
+  }
+
+  .clear-chat-btn {
+    position: fixed; top: 34px; right: 150px;
+    z-index: 20; pointer-events: auto; cursor: pointer;
+    background: none;
+    border: 1px solid var(--cyan-dim);
+    color: var(--cyan); padding: 2px 9px;
+    border-radius: 10px; font-size: 10px;
+    opacity: 0.25; transition: all 0.3s;
     letter-spacing: 1px;
   }
-  @keyframes msgIn { from { opacity:0; transform: translateY(12px); } to { opacity:1; transform: translateY(0); } }
+  .clear-chat-btn:hover { opacity: 0.65; border-color: var(--cyan); }
 
-  /* Clear history button */
-  .clear-chat-btn {
-    position: fixed;
-    top: 30px;
-    right: 140px;
-    z-index: 20;
-    pointer-events: auto;
-    cursor: pointer;
-    background: none;
-    border: 1px solid var(--holo-dim);
-    color: var(--holo);
-    padding: 3px 10px;
-    border-radius: 12px;
-    font-size: 11px;
-    opacity: 0.3;
-    transition: all 0.3s;
-  }
-  .clear-chat-btn:hover { opacity: 0.7; border-color: var(--holo); }
-
-  /* Bottom hint */
+  /* ── Hint ─────────────────────────────────── */
   .hud-hint {
-    position: fixed;
-    bottom: 80px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 10;
-    pointer-events: none;
-    font-size: clamp(12px, 1.4vw, 15px);
-    color: var(--holo);
-    opacity: 0.5;
-    letter-spacing: 2px;
+    position: fixed; bottom: 85px;
+    left: 50%; transform: translateX(-50%);
+    z-index: 10; pointer-events: none;
+    font-size: clamp(11px, 1.2vw, 13px);
+    color: var(--cyan); opacity: 0.4;
+    letter-spacing: 2.5px;
     transition: opacity 0.6s;
   }
-  .hud-hint.pulse { animation: hintPulse 3s ease-in-out infinite; }
+  .hud-hint.pulse { animation: hintPulse 3.5s ease-in-out infinite; }
   @keyframes hintPulse {
-    0%,100% { opacity: 0.3; }
-    50% { opacity: 0.7; }
+    0%,100% { opacity: 0.2; }
+    50% { opacity: 0.55; }
   }
 
-  /* Waveform bars */
+  /* ── Waveform ─────────────────────────────── */
   .waveform {
-    position: fixed;
-    bottom: 40px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 10;
-    pointer-events: none;
-    display: flex;
-    gap: 3px;
+    position: fixed; bottom: 44px;
+    left: 50%; transform: translateX(-50%);
+    z-index: 10; pointer-events: none;
+    display: flex; gap: 2.5px;
     align-items: flex-end;
-    height: 30px;
-    opacity: 0;
+    height: 26px; opacity: 0;
     transition: opacity 0.3s;
   }
-  .waveform.active { opacity: 0.6; }
+  .waveform.active { opacity: 0.55; }
   .waveform .bar {
-    width: 3px;
-    background: var(--holo);
-    border-radius: 2px;
-    transition: height 0.08s;
-    box-shadow: 0 0 6px var(--holo-dim);
+    width: 4px; height: 4px;
+    background: var(--cyan);
+    border-radius: 50%;
+    transition: all 0.08s;
+    box-shadow: 0 0 6px var(--cyan-glow), 0 0 12px var(--cyan-dim);
   }
 
-  /* Text input */
+  /* ── Text Input ───────────────────────────── */
   .text-input-bar {
-    position: fixed;
-    bottom: 120px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 20;
-    pointer-events: auto;
-    display: none;
-    align-items: center;
-    gap: 10px;
+    position: fixed; bottom: 125px;
+    left: 50%; transform: translateX(-50%);
+    z-index: 20; pointer-events: auto;
+    display: none; align-items: center; gap: 8px;
   }
   .text-input-bar.visible { display: flex; }
   .text-input-bar input {
-    background: rgba(0,20,40,0.8);
-    border: 1px solid var(--holo-dim);
-    border-radius: 20px;
-    padding: 10px 20px;
-    color: var(--holo);
-    font-size: 15px;
-    width: 400px;
-    outline: none;
-    transition: border-color 0.3s;
+    background: rgba(0, 16, 32, 0.85);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--cyan-dim);
+    border-radius: 18px; padding: 10px 18px;
+    color: var(--cyan); font-size: 14px;
+    width: 380px; outline: none;
+    transition: border-color 0.3s, box-shadow 0.3s;
+    letter-spacing: 0.5px;
   }
-  .text-input-bar input:focus { border-color: var(--holo); box-shadow: 0 0 15px var(--holo-dim); }
-  .text-input-bar input::placeholder { color: rgba(0,212,255,0.3); }
+  .text-input-bar input:focus {
+    border-color: var(--cyan);
+    box-shadow: 0 0 18px var(--cyan-dim);
+  }
+  .text-input-bar input::placeholder { color: rgba(0, 212, 255, 0.22); }
 
-  /* Action buttons */
+  /* ── Action Buttons ───────────────────────── */
   .action-area {
-    position: fixed;
-    bottom: 120px;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 20;
-    display: flex;
-    gap: 16px;
-    align-items: center;
+    position: fixed; bottom: 125px;
+    left: 50%; transform: translateX(-50%);
+    z-index: 20; display: flex;
+    gap: 18px; align-items: center;
   }
   .action-btn {
-    width: 48px; height: 48px;
+    width: 50px; height: 50px;
     border-radius: 50%;
-    border: 1px solid var(--holo-dim);
-    background: rgba(0, 20, 40, 0.7);
-    color: var(--holo);
-    font-size: 20px;
-    cursor: pointer;
-    pointer-events: auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.3s;
-    backdrop-filter: blur(10px);
+    border: 1px solid rgba(0, 212, 255, 0.2);
+    background: rgba(0, 16, 32, 0.45);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    color: var(--cyan);
+    cursor: pointer; pointer-events: auto;
+    display: flex; align-items: center; justify-content: center;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    position: relative;
+  }
+  .action-btn svg {
+    width: 22px; height: 22px;
+    pointer-events: none;
   }
   .action-btn:hover {
-    border-color: var(--holo);
-    box-shadow: 0 0 20px var(--holo-dim);
-    background: rgba(0, 40, 80, 0.8);
+    border-color: var(--cyan);
+    box-shadow: 0 0 22px var(--cyan-dim);
+    background: rgba(0, 36, 72, 0.6);
+    transform: translateY(-1px);
   }
-  .action-btn .action-icon { pointer-events: none; }
+  .action-btn:active {
+    transform: scale(0.95);
+    transition: transform 0.1s;
+  }
 
+  /* Mic active state */
   .mic-activate.listening-active {
-    border-color: #e06060;
-    box-shadow: 0 0 20px rgba(224,96,96,0.4);
-    animation: micPulse 1.2s infinite;
+    border-color: var(--danger);
+    box-shadow: 0 0 20px rgba(224, 96, 96, 0.35);
+    animation: micGlow 1.3s infinite;
   }
-  @keyframes micPulse {
-    0%,100% { box-shadow: 0 0 0 0 rgba(224,96,96,0.4); }
-    50% { box-shadow: 0 0 0 16px rgba(224,96,96,0); }
+  .mic-activate.listening-active svg {
+    color: var(--danger);
   }
+  @keyframes micGlow {
+    0%,100% { box-shadow: 0 0 0 0 rgba(224, 96, 96, 0.4); }
+    50% { box-shadow: 0 0 0 18px rgba(224, 96, 96, 0); }
+  }
+
+  /* Stop button */
   .stop-btn {
-    border-color: #e06060;
-    color: #e06060;
+    border-color: rgba(224, 96, 96, 0.25);
+    color: var(--danger);
   }
   .stop-btn:hover {
-    border-color: #ff4444;
-    box-shadow: 0 0 20px rgba(224,96,96,0.4);
-    background: rgba(60,10,10,0.8);
+    border-color: var(--danger);
+    box-shadow: 0 0 20px rgba(224, 96, 96, 0.35);
+    background: rgba(50, 8, 8, 0.6);
   }
-  .keyboard-btn {
-    width: 38px; height: 38px;
-    font-size: 16px;
-    opacity: 0.5;
-  }
-  .keyboard-btn:hover { opacity: 0.9; }
+  .stop-btn svg { color: var(--danger); }
 
-  /* Notifications */
+  /* Keyboard button */
+  .keyboard-btn {
+    width: 38px; height: 38px; opacity: 0.4;
+  }
+  .keyboard-btn:hover { opacity: 0.85; }
+  .keyboard-btn svg { width: 17px; height: 17px; }
+
+  /* ── Notifications ────────────────────────── */
   .notification-stack {
-    position: fixed;
-    bottom: 60px;
-    right: 40px;
-    z-index: 30;
-    display: flex;
-    flex-direction: column-reverse;
-    gap: 8px;
+    position: fixed; bottom: 70px; right: 52px;
+    z-index: 30; display: flex;
+    flex-direction: column-reverse; gap: 8px;
     pointer-events: none;
   }
   .notification-card {
-    background: rgba(0, 20, 40, 0.92);
-    border: 1px solid var(--holo-dim);
-    border-radius: 8px;
-    padding: 10px 16px;
-    max-width: 340px;
-    color: var(--holo);
-    font-size: 13px;
+    background: rgba(0, 16, 32, 0.9);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--cyan-dim);
+    border-radius: 8px; padding: 10px 16px;
+    max-width: 340px; color: var(--cyan);
+    font-size: 12px;
     animation: notifIn 0.3s ease-out;
     transition: opacity 0.3s, transform 0.3s;
-    box-shadow: 0 0 15px rgba(0,212,255,0.1);
-    line-height: 1.4;
-    backdrop-filter: blur(10px);
-    position: relative;
+    box-shadow: 0 0 16px rgba(0, 212, 255, 0.08);
+    line-height: 1.5;
     overflow: hidden;
   }
   .notification-card::before {
-    content: '';
-    position: absolute;
+    content: ''; position: absolute;
     top: 0; left: -100%;
     width: 100%; height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(0,212,255,0.06), transparent);
-    animation: notifScan 2.5s linear infinite;
+    background: linear-gradient(90deg, transparent, rgba(0, 212, 255, 0.04), transparent);
+    animation: notifScan 3s linear infinite;
   }
   @keyframes notifScan {
     from { left: -100%; }
     to { left: 100%; }
   }
-  .notification-card.info { border-left: 3px solid var(--holo); }
-  .notification-card.success { border-left: 3px solid #00ff88; }
-  .notification-card.warning { border-left: 3px solid #ffaa00; }
-  .notification-card.error { border-left: 3px solid #e06060; }
-  .notification-card.removing { opacity: 0; transform: translateX(40px); pointer-events: none; }
-  @keyframes notifIn { from { opacity:0; transform: translateX(40px); } to { opacity:1; transform: translateX(0); } }
-
-  /* Vignette */
-  .vignette {
-    position: fixed;
-    top: 0; left: 0;
-    width: 100%; height: 100%;
-    z-index: 3;
-    pointer-events: none;
-    background: radial-gradient(ellipse at center, transparent 60%, rgba(5,5,16,0.6) 100%);
+  .notification-card.info    { border-left: 2px solid var(--cyan); }
+  .notification-card.success { border-left: 2px solid var(--success); }
+  .notification-card.warning { border-left: 2px solid var(--warn); }
+  .notification-card.error   { border-left: 2px solid var(--danger); }
+  .notification-card.removing {
+    opacity: 0; transform: translateX(30px); pointer-events: none;
+  }
+  @keyframes notifIn {
+    from { opacity:0; transform: translateX(30px); }
+    to { opacity:1; transform: translateX(0); }
   }
 </style>
 </head>
 <body>
 
+<!-- Boot Screen -->
+<div class="boot-screen" id="bootScreen">
+  <div class="boot-ring">
+    <svg viewBox="0 0 100 100">
+      <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(0,212,255,0.08)" stroke-width="1"/>
+      <circle cx="50" cy="50" r="42" fill="none" stroke="#00d4ff" stroke-width="1.2"
+              stroke-dasharray="264" stroke-dashoffset="264" stroke-linecap="round">
+        <animate attributeName="stroke-dashoffset" from="264" to="0" dur="1.8s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="50" cy="50" r="30" fill="none" stroke="rgba(0,212,255,0.12)" stroke-width="0.8"
+              stroke-dasharray="188" stroke-dashoffset="-94" stroke-linecap="round">
+        <animate attributeName="stroke-dashoffset" from="188" to="-188" dur="2.4s" repeatCount="indefinite"/>
+      </circle>
+    </svg>
+  </div>
+  <div class="boot-title">J.A.R.V.I.S.</div>
+  <div class="boot-sub">系统初始化中</div>
+  <div class="boot-progress"></div>
+</div>
+
 <canvas id="core"></canvas>
 <div class="scanlines"></div>
 <div class="vignette"></div>
+
+<!-- HUD corner brackets -->
+<div class="corner corner-tl"></div>
+<div class="corner corner-tr"></div>
+<div class="corner corner-bl"></div>
+<div class="corner corner-br"></div>
 
 <div class="hud hud-time">
   <span id="timeDisplay">00:00:00</span>
@@ -393,34 +460,54 @@
   <div><span class="dot"></span> J.A.R.V.I.S. 在线</div>
   <div id="memoryStatus">画像: --</div>
   <div id="uptimeDisplay">运行: 00:00:00</div>
-  <button class="voice-btn" id="voiceBtn" onclick="toggleVoice()">🔊</button>
+  <button class="voice-btn" id="voiceBtn" onclick="toggleVoice()">VOICE</button>
 </div>
 
 <div class="chat-container" id="chatContainer">
   <div class="chat-msg jarvis" id="initialGreeting">随时听候您的吩咐</div>
 </div>
 
-<button class="clear-chat-btn" id="clearChatBtn" title="清空对话" onclick="clearHistory()">清空</button>
+<button class="clear-chat-btn" id="clearChatBtn" title="清空对话" onclick="clearHistory()">CLEAR</button>
 
-<div class="hud-hint pulse" id="hint">按 Ctrl+M（全局热键）开始对话 · ESC 缩回桌面宠物</div>
+<div class="hud-hint pulse" id="hint">Ctrl + M 开始对话 · ESC 缩回宠物</div>
 
-<!-- Floating action buttons -->
+<!-- Action buttons -->
 <div class="action-area" id="actionArea">
-  <button class="action-btn mic-activate" id="btnMic" title="语音输入 (Ctrl+M)" onclick="toggleMic()">
-    <span class="action-icon">🎤</span>
+  <button class="action-btn mic-activate" id="btnMic" title="语音输入" onclick="toggleMic()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="8" y="1" width="8" height="13" rx="4"/>
+      <path d="M4 11a8 8 0 0 0 16 0"/>
+      <line x1="12" y1="16" x2="12" y2="21"/>
+      <line x1="8" y1="21" x2="16" y2="21"/>
+    </svg>
   </button>
   <button class="action-btn stop-btn" id="btnStop" title="取消" onclick="cancelAction()" style="display:none;">
-    <span class="action-icon">⏹</span>
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <rect x="5" y="5" width="14" height="14" rx="3"/>
+    </svg>
   </button>
   <button class="action-btn keyboard-btn" id="btnKeyboard" title="文字输入" onclick="toggleTextInput()">
-    <span class="action-icon">⌨</span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="5" width="20" height="14" rx="2"/>
+      <line x1="6" y1="9" x2="6" y2="9" stroke-linecap="round"/>
+      <line x1="9" y1="9" x2="9" y2="9" stroke-linecap="round"/>
+      <line x1="12" y1="9" x2="12" y2="9" stroke-linecap="round"/>
+      <line x1="15" y1="9" x2="15" y2="9" stroke-linecap="round"/>
+      <line x1="18" y1="9" x2="18" y2="9" stroke-linecap="round"/>
+      <line x1="6" y1="13" x2="6" y2="13" stroke-linecap="round"/>
+      <line x1="9" y1="13" x2="9" y2="13" stroke-linecap="round"/>
+      <line x1="12" y1="13" x2="12" y2="13" stroke-linecap="round"/>
+      <line x1="15" y1="13" x2="15" y2="13" stroke-linecap="round"/>
+      <line x1="18" y1="13" x2="18" y2="13" stroke-linecap="round"/>
+      <line x1="7" y1="17" x2="17" y2="17"/>
+    </svg>
   </button>
 </div>
 
 <div class="waveform" id="waveform"></div>
 
 <div class="text-input-bar" id="textBar">
-  <input type="text" id="textInput" placeholder="输入消息，Enter 发送，Esc 关闭..." onkeydown="if(event.key==='Enter')sendText()">
+  <input type="text" id="textInput" placeholder="输入消息，Enter 发送 · Esc 关闭" onkeydown="if(event.key==='Enter')sendText()">
 </div>
 
 <div class="notification-stack" id="notifStack"></div>
@@ -441,8 +528,7 @@ let t = 0;
 let globalAlpha = 1;
 
 // ── Particles ──────────────────────────────
-const MAX_PARTICLES = 300;
-const TRAIL_LENGTH = 5;
+const MAX_PARTICLES = 400;
 let particles = [];
 
 function spawnParticle(forceBright) {
@@ -453,12 +539,12 @@ function spawnParticle(forceBright) {
     y: cy + Math.sin(angle) * dist,
     vx: (Math.random() - 0.5) * 0.4,
     vy: (Math.random() - 0.5) * 0.4 - 0.2,
-    size: 0.4 + Math.random() * 1.8,
-    alpha: forceBright ? 0.4 + Math.random() * 0.6 : 0.08 + Math.random() * 0.25,
+    size: 0.5 + Math.random() * 2.0,
+    alpha: forceBright ? 0.4 + Math.random() * 0.6 : 0.06 + Math.random() * 0.2,
     life: Math.random(),
     maxLife: 0.3 + Math.random() * 0.7,
     hue: 190 + Math.random() * 20,
-    trail: [],
+    pulse: Math.random() * Math.PI * 2,
   };
 }
 
@@ -466,7 +552,7 @@ function initParticles() {
   particles = [];
   for (let i = 0; i < MAX_PARTICLES; i++) {
     const p = spawnParticle(false);
-    p.life = Math.random(); // stagger initial life
+    p.life = Math.random();
     particles.push(p);
   }
 }
@@ -484,51 +570,103 @@ window.addEventListener('resize', () => {
   initParticles();
 });
 
-// ── Data Streams ────────────────────────────
-const MAX_STREAMS = 30;
-let dataStreams = [];
+// ── Energy Motes (floating light particles, organic drift) ──
+const MAX_MOTES = 75;
+let energyMotes = [];
 
-function initDataStreams() {
-  dataStreams = [];
-  const chars = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃ01';
-  for (let i = 0; i < MAX_STREAMS; i++) {
-    dataStreams.push({
-      x: Math.random() * 2000,
-      y: Math.random() * -800,
-      speed: 0.3 + Math.random() * 1.2,
-      text: Array.from({length: 4 + Math.floor(Math.random() * 12)}, () => chars[Math.floor(Math.random() * chars.length)]),
-      alpha: 0.015 + Math.random() * 0.04,
-      fontSize: 9 + Math.floor(Math.random() * 5),
+function initEnergyMotes() {
+  energyMotes = [];
+  for (let i = 0; i < MAX_MOTES; i++) {
+    energyMotes.push({
+      x: Math.random() * 2500,
+      y: Math.random() * 2000,
+      baseX: Math.random() * 2500,
+      size: 0.4 + Math.random() * 1.6,
+      alpha: 0.02 + Math.random() * 0.07,
+      hue: 188 + Math.random() * 24,
+      speed: 0.15 + Math.random() * 0.45,
+      phase: Math.random() * Math.PI * 2,
+      driftAmp: 0.3 + Math.random() * 1.0,
+      driftFreq: 0.008 + Math.random() * 0.02,
     });
   }
 }
 
-function drawDataStreams() {
-  ctx.font = 'monospace';
-  for (const s of dataStreams) {
-    s.y += s.speed;
-    if (s.y > H + 150) { s.y = -120; s.x = Math.random() * W; }
-    for (let i = 0; i < s.text.length; i++) {
-      const ca = s.alpha * (1 - i / s.text.length) * globalAlpha;
-      ctx.fillStyle = `rgba(0,200,240,${ca})`;
-      ctx.fillText(s.text[i], s.x, s.y - i * s.fontSize);
+function drawEnergyMotes() {
+  const active = currentState !== STATE.IDLE;
+  const alphaMul = active ? 2.8 : 1;
+  const sizeMul = active ? 1.6 : 1;
+  for (let i = 0; i < energyMotes.length; i++) {
+    const m = energyMotes[i];
+    m.y -= m.speed;
+    m.baseX += Math.sin(t * 0.003 + m.phase) * 0.2;
+    m.x = m.baseX + Math.sin(t * m.driftFreq + m.phase) * m.driftAmp;
+    // During conversation, some motes orbit the core
+    if (active && i < 20) {
+      const orbitAngle = t * 0.008 + i * Math.PI * 2 / 20;
+      const orbitR = 80 + i * 6 + Math.sin(t * 0.02 + i) * 20;
+      m.x = cx + Math.cos(orbitAngle) * orbitR;
+      m.y = cy + Math.sin(orbitAngle) * orbitR;
     }
+    if (m.y < -30) { m.y = H + 30; m.baseX = Math.random() * W; m.x = m.baseX; }
+    if (m.y > H + 30) { m.y = -30; m.baseX = Math.random() * W; m.x = m.baseX; }
+
+    const a = m.alpha * alphaMul * globalAlpha;
+    const r = m.size * sizeMul;
+    const grad = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, r * 2.5);
+    grad.addColorStop(0, `hsla(${m.hue}, 90%, 75%, ${a})`);
+    grad.addColorStop(0.5, `hsla(${m.hue}, 80%, 55%, ${a * 0.3})`);
+    grad.addColorStop(1, `hsla(${m.hue}, 70%, 50%, 0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, r * 2.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
 // ── Draw Functions ─────────────────────────
 function drawBackground() {
   const pulse = Math.sin(t * 0.012) * 0.03;
+  // Subtle color shift per state: thinking=cooler, speaking=warmer, listening=neutral
+  const rShift = currentState === STATE.SPEAKING ? 15 : currentState === STATE.THINKING ? -5 : 0;
+  const bShift = currentState === STATE.THINKING ? 20 : 0;
   const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.7);
-  grad.addColorStop(0, `rgb(${10 + Math.floor(pulse * 80)}, ${16 + Math.floor(pulse * 100)}, ${48 + Math.floor(pulse * 120)})`);
+  grad.addColorStop(0, `rgb(${10 + Math.floor(pulse * 80) + rShift}, ${16 + Math.floor(pulse * 100)}, ${48 + Math.floor(pulse * 120) + bShift})`);
   grad.addColorStop(0.5, '#080c20');
   grad.addColorStop(1, '#050510');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 }
 
+// ── Space Dust (deep background stars for depth) ──
+let spaceDust = null;
+function drawSpaceDust() {
+  if (!spaceDust) {
+    spaceDust = [];
+    for (let i = 0; i < 500; i++) {
+      spaceDust.push({
+        x: Math.random() * 3000,
+        y: Math.random() * 2000,
+        size: 0.15 + Math.random() * 0.55,
+        alpha: 0.015 + Math.random() * 0.07,
+        twinkle: Math.random() * Math.PI * 2,
+        twinkleSpeed: 0.005 + Math.random() * 0.03,
+      });
+    }
+  }
+  const active = currentState !== STATE.IDLE;
+  const mul = active ? 1.6 : 1;
+  for (const d of spaceDust) {
+    const a = d.alpha * mul * (0.7 + 0.3 * Math.sin(t * d.twinkleSpeed + d.twinkle));
+    ctx.fillStyle = `rgba(180, 220, 255, ${a})`;
+    ctx.beginPath();
+    ctx.arc(d.x % W, d.y % H, d.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function drawHexGrid() {
-  ctx.strokeStyle = 'rgba(0,180,220,0.025)';
+  ctx.strokeStyle = 'rgba(0,180,220,0.015)';
   ctx.lineWidth = 0.4;
   const hexSize = 32;
   const hexW = hexSize * Math.sqrt(3);
@@ -622,13 +760,58 @@ function drawCore() {
   ctx.arc(cx, cy, 4, 0, Math.PI * 2);
   ctx.fill();
   ctx.shadowBlur = 0;
+
+  // Expanding pulse rings during conversation states
+  if (currentState === STATE.LISTENING || currentState === STATE.THINKING || currentState === STATE.SPEAKING) {
+    const pulseCount = currentState === STATE.THINKING ? 3 : 2;
+    for (let pi = 0; pi < pulseCount; pi++) {
+      const phase = ((t * 0.7 + pi * 40) % 80) / 80;
+      const pr = 50 + phase * 220;
+      const pa = (1 - phase) * (currentState === STATE.THINKING ? 0.12 : 0.07);
+      ctx.strokeStyle = `hsla(${baseH}, 80%, 60%, ${pa})`;
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, pr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // Lens flare — subtle star spikes from core
+  if (currentState !== STATE.IDLE) {
+    const flareAlpha = (currentState === STATE.THINKING ? 0.06 : 0.03) * (0.7 + 0.3 * Math.sin(t * 0.03));
+    const spikeLen = 30 + Math.sin(t * 0.025) * 10;
+    for (let a = 0; a < Math.PI * 2; a += Math.PI / 6) {
+      const sx = cx + Math.cos(a) * spikeLen;
+      const sy = cy + Math.sin(a) * spikeLen;
+      const grad = ctx.createLinearGradient(cx, cy, sx, sy);
+      grad.addColorStop(0, `rgba(0, 212, 255, ${flareAlpha})`);
+      grad.addColorStop(1, 'rgba(0, 212, 255, 0)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+    }
+    // Horizontal lens flare line (longer)
+    const hfAlpha = flareAlpha * 0.7;
+    const hGrad = ctx.createLinearGradient(cx - 60, cy, cx + 60, cy);
+    hGrad.addColorStop(0, 'rgba(0, 212, 255, 0)');
+    hGrad.addColorStop(0.5, `rgba(0, 212, 255, ${hfAlpha})`);
+    hGrad.addColorStop(1, 'rgba(0, 212, 255, 0)');
+    ctx.strokeStyle = hGrad;
+    ctx.lineWidth = 0.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 60, cy);
+    ctx.lineTo(cx + 60, cy);
+    ctx.stroke();
+  }
 }
 
 function drawParticles() {
   for (const p of particles) {
     p.life += 0.0003;
     if (p.life >= p.maxLife) {
-      // Respawn
       Object.assign(p, spawnParticle(currentState === STATE.LISTENING || currentState === STATE.SPEAKING));
       p.life = 0;
     }
@@ -637,7 +820,6 @@ function drawParticles() {
     const fade = progress < 0.2 ? progress / 0.2 : progress > 0.7 ? (1 - progress) / 0.3 : 1;
 
     if (currentState === STATE.LISTENING) {
-      // Converge toward core
       const dx = cx - p.x;
       const dy = cy - p.y;
       const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
@@ -647,7 +829,6 @@ function drawParticles() {
       p.vx *= 0.98;
       p.vy *= 0.98;
     } else if (currentState === STATE.THINKING) {
-      // Orbit around core
       const dx = cx - p.x;
       const dy = cy - p.y;
       const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
@@ -657,7 +838,6 @@ function drawParticles() {
       p.vx *= 0.995;
       p.vy *= 0.995;
     } else if (currentState === STATE.SPEAKING) {
-      // Pulse outward
       const dx = p.x - cx;
       const dy = p.y - cy;
       const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
@@ -670,34 +850,59 @@ function drawParticles() {
     p.x += p.vx;
     p.y += p.vy;
 
-    // Keep within bounds
     if (p.x < -50) p.x = W + 50;
     if (p.x > W + 50) p.x = -50;
     if (p.y < -50) p.y = H + 50;
     if (p.y > H + 50) p.y = -50;
 
-    // Update trail
-    p.trail.push({ x: p.x, y: p.y });
-    if (p.trail.length > TRAIL_LENGTH) p.trail.shift();
-
-    // Draw trail
-    for (let ti = 1; ti < p.trail.length; ti++) {
-      const tAlpha = p.alpha * fade * globalAlpha * (ti / p.trail.length) * 0.25;
-      ctx.strokeStyle = `hsla(${p.hue}, 80%, 70%, ${tAlpha})`;
-      ctx.lineWidth = p.size * 0.4;
-      ctx.beginPath();
-      ctx.moveTo(p.trail[ti - 1].x, p.trail[ti - 1].y);
-      ctx.lineTo(p.trail[ti].x, p.trail[ti].y);
-      ctx.stroke();
-    }
-
-    // Reset trail on respawn
-    if (p.life === 0) p.trail = [];
-
-    ctx.fillStyle = `hsla(${p.hue}, 80%, 70%, ${p.alpha * fade * globalAlpha})`;
+    // Draw as glowing sphere with radial gradient (no trails)
+    const pulseSize = 1 + Math.sin(t * 0.05 + p.pulse) * 0.35;
+    const stateMul = currentState === STATE.IDLE ? 1 : currentState === STATE.THINKING ? 2.2 : 1.8;
+    const r = p.size * pulseSize * stateMul;
+    const alpha = p.alpha * fade * globalAlpha * (currentState === STATE.IDLE ? 1 : 1.3);
+    const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+    grad.addColorStop(0, `hsla(${p.hue}, 90%, 80%, ${alpha})`);
+    grad.addColorStop(0.3, `hsla(${p.hue}, 80%, 60%, ${alpha * 0.6})`);
+    grad.addColorStop(1, `hsla(${p.hue}, 70%, 50%, 0)`);
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
+  }
+}
+
+// ── Energy Tendrils (curved connections between nearby particles) ──
+function drawTendrils() {
+  if (currentState === STATE.IDLE) return;
+  const maxDist = currentState === STATE.THINKING ? 160 : 110;
+  const tendrilAlpha = currentState === STATE.THINKING ? 0.06 : 0.035;
+  // Only check particles within 350px of center
+  const nearby = [];
+  for (const p of particles) {
+    const dx = p.x - cx, dy = p.y - cy;
+    if (Math.sqrt(dx * dx + dy * dy) < 380) nearby.push(p);
+  }
+  const limit = Math.min(nearby.length, 120);
+  for (let i = 0; i < limit; i++) {
+    for (let j = i + 1; j < limit; j++) {
+      const dx = nearby[j].x - nearby[i].x;
+      const dy = nearby[j].y - nearby[i].y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < maxDist && dist > 15) {
+        const alpha = (1 - dist / maxDist) * tendrilAlpha * globalAlpha;
+        const mx = (nearby[i].x + nearby[j].x) / 2;
+        const my = (nearby[i].y + nearby[j].y) / 2;
+        const sway = Math.sin(t * 0.015 + i * 0.7 + j * 0.3) * 18;
+        const cpx = mx - dy / dist * sway;
+        const cpy = my + dx / dist * sway;
+        ctx.strokeStyle = `hsla(195, 80%, 65%, ${alpha})`;
+        ctx.lineWidth = 0.35;
+        ctx.beginPath();
+        ctx.moveTo(nearby[i].x, nearby[i].y);
+        ctx.quadraticCurveTo(cpx, cpy, nearby[j].x, nearby[j].y);
+        ctx.stroke();
+      }
+    }
   }
 }
 
@@ -789,14 +994,13 @@ function setState(newState) {
   const btnMic = document.getElementById('btnMic');
   const btnStop = document.getElementById('btnStop');
   const btnKeyboard = document.getElementById('btnKeyboard');
-  const initialGreeting = document.getElementById('initialGreeting');
 
   hint.classList.remove('pulse');
 
   switch (newState) {
     case STATE.IDLE:
       stopWaveform();
-      hint.textContent = '按 Ctrl+M（全局热键）开始对话 · ESC 缩回桌面宠物';
+      hint.textContent = 'Ctrl + M 开始对话 · ESC 缩回宠物';
       hint.classList.add('pulse');
       btnMic.style.display = 'flex';
       btnMic.classList.remove('listening-active');
@@ -806,14 +1010,14 @@ function setState(newState) {
       break;
     case STATE.LISTENING:
       startWaveform();
-      hint.textContent = '正在聆听... 点击 ⏹ 取消';
+      hint.textContent = '正在聆听...';
       btnMic.classList.add('listening-active');
       btnStop.style.display = 'flex';
       btnKeyboard.style.display = 'none';
       break;
     case STATE.THINKING:
       stopWaveform();
-      hint.textContent = '思考中... 点击 ⏹ 取消';
+      hint.textContent = '思考中...';
       btnMic.style.display = 'none';
       btnStop.style.display = 'flex';
       btnKeyboard.style.display = 'none';
@@ -835,7 +1039,6 @@ function scrollChatToBottom() {
 
 function createChatBubble(role) {
   const container = document.getElementById('chatContainer');
-  // Remove initial greeting on first real message
   const greeting = document.getElementById('initialGreeting');
   if (greeting) greeting.remove();
 
@@ -887,7 +1090,7 @@ async function checkServerHealth() {
       dot.style.boxShadow = '0 0 4px #888';
     } else {
       dot.style.background = '#00ff88';
-      dot.style.boxShadow = '0 0 8px #00ff88';
+      dot.style.boxShadow = '0 0 6px #00ff88';
     }
   }
 }
@@ -895,7 +1098,8 @@ async function checkServerHealth() {
 function initRecognition() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) return null;
-  const rec = new SpeechRecognition();
+  // Reuse pre-initialized object if available
+  const rec = recognition || new SpeechRecognition();
   rec.lang = 'zh-CN';
   rec.interimResults = false;
   rec.continuous = false;
@@ -919,10 +1123,8 @@ function initRecognition() {
         showNotification('网络错误，语音识别不可用', 'error', 4000);
         break;
       case 'no-speech':
-        // Silent — just return to idle
         break;
       case 'aborted':
-        // Normal abort — no notification
         break;
       default:
         showNotification('语音识别错误: ' + event.error, 'warning', 3000);
@@ -946,35 +1148,30 @@ function toggleMic() {
   }
   if (currentState === STATE.THINKING || currentState === STATE.SPEAKING) return;
 
-  // Abort warm-up recognition if still active (prevents conflict)
-  if (_warmupRec) {
-    try { _warmupRec.abort(); } catch(e) {}
-    _warmupRec = null;
+  recognition = initRecognition();
+  if (!recognition) {
+    document.getElementById('textBar').classList.add('visible');
+    document.getElementById('textInput').focus();
+    return;
   }
 
-  if (!recognition) {
-    recognition = initRecognition();
-    if (!recognition) {
-      // Fallback: show text input
-      document.getElementById('textBar').classList.add('visible');
-      document.getElementById('textInput').focus();
-      return;
+  function doStart() {
+    try {
+      recognition.start();
+      isListening = true;
+      setState(STATE.LISTENING);
+    } catch(e) {
+      console.error('Mic error:', e);
+      // If recognition is busy, wait for it to settle then retry
+      setTimeout(() => {
+        try {
+          if (recognition) { recognition.start(); isListening = true; setState(STATE.LISTENING); }
+        } catch(e2) { console.error('Mic retry error:', e2); }
+      }, 250);
     }
   }
 
-  try {
-    recognition.start();
-    isListening = true;
-    setState(STATE.LISTENING);
-  } catch(e) {
-    console.error('Mic error:', e);
-    // Retry after brief delay (browser may need time to release)
-    setTimeout(() => {
-      try {
-        if (recognition) { recognition.start(); isListening = true; setState(STATE.LISTENING); }
-      } catch(e2) { console.error('Mic retry error:', e2); }
-    }, 300);
-  }
+  doStart();
 }
 
 function stopListening() {
@@ -990,10 +1187,10 @@ function toggleVoice() {
   voiceEnabled = !voiceEnabled;
   const btn = document.getElementById('voiceBtn');
   if (voiceEnabled) {
-    btn.textContent = '🔊';
+    btn.textContent = 'VOICE';
     btn.classList.remove('muted');
   } else {
-    btn.textContent = '🔇';
+    btn.textContent = 'MUTE';
     btn.classList.add('muted');
     ttsAudio.pause();
     ttsAudio.src = '';
@@ -1003,7 +1200,6 @@ function toggleVoice() {
 async function speakText(text, onEnd) {
   if (!voiceEnabled || !text) { if (onEnd) onEnd(); return; }
 
-  // Clean markdown
   let clean = text
     .replace(/[*_~`#>#]/g, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -1063,7 +1259,6 @@ function typewriterTick(bubble) {
     if (bubble) {
       const time = bubble.querySelector('.msg-time');
       bubble.childNodes.forEach(n => { if (n.nodeType === 3) n.remove(); });
-      // Insert text before the time div
       const textNode = document.createTextNode(typewriterBuffer);
       if (time) bubble.insertBefore(textNode, time);
       else bubble.appendChild(textNode);
@@ -1094,7 +1289,6 @@ async function processUserInput(text) {
   lastUserMsg = text;
   setState(STATE.THINKING);
 
-  // Create user message bubble
   const userBubble = createChatBubble('user');
   userBubble.childNodes.forEach(n => { if (n.nodeType === 3) n.remove(); });
   const userTime = userBubble.querySelector('.msg-time');
@@ -1102,7 +1296,6 @@ async function processUserInput(text) {
   if (userTime) userBubble.insertBefore(userTextNode, userTime);
   else userBubble.appendChild(userTextNode);
 
-  // Create Jarvis streaming bubble
   const jarvisBubble = createChatBubble('jarvis');
   jarvisBubble.classList.add('streaming');
   currentStreamingBubble = jarvisBubble;
@@ -1171,7 +1364,6 @@ async function processUserInput(text) {
       if (!fullText) fullText = '（未收到回复）';
       finishTypewriter(jarvisBubble);
 
-      // Success — exit retry loop
       jarvisBubble.classList.remove('streaming');
       currentStreamingBubble = null;
 
@@ -1198,7 +1390,6 @@ async function processUserInput(text) {
     }
   }
 
-  // All retries exhausted
   console.error('Chat failed after retries:', lastError);
   fullText = '抱歉，无法连接。请确认服务已启动。';
   finishTypewriter(jarvisBubble);
@@ -1257,7 +1448,6 @@ function sendText() {
   processUserInput(text);
 }
 
-// Typing in IDLE auto-shows text input
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && (e.code === 'Space' || e.code === 'KeyM')) {
     e.preventDefault();
@@ -1266,7 +1456,6 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape') {
-    // Close text input if open, else switch to pet mode
     const bar = document.getElementById('textBar');
     if (bar.classList.contains('visible')) {
       bar.classList.remove('visible');
@@ -1279,7 +1468,6 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Typing in IDLE shows text input
   if (currentState === STATE.IDLE && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
     const bar = document.getElementById('textBar');
     const input = document.getElementById('textInput');
@@ -1288,11 +1476,6 @@ document.addEventListener('keydown', (e) => {
     input.value = e.key;
   }
 });
-
-// ── No more accidental click-to-listen ──────
-// Mic activation is now only via:
-//   1. 🎤 button click
-//   2. Ctrl+M keyboard shortcut
 
 // ── Notifications ────────────────────────
 const MAX_NOTIFICATIONS = 5;
@@ -1329,7 +1512,6 @@ function removeNotification(id) {
   setTimeout(() => { if (card.parentNode) card.remove(); }, 300);
 }
 
-// Backward compatibility
 function showToast(msg) { showNotification(msg, 'info', 2500); }
 
 // ── Render Loop ─────────────────────────────
@@ -1338,56 +1520,65 @@ function render() {
   if (t > 100000) t = 0;
   resize();
   drawBackground();
+  drawSpaceDust();
   drawHexGrid();
-  drawDataStreams();
+  drawEnergyMotes();
   drawParticles();
+  drawTendrils();
   drawCore();
   requestAnimationFrame(render);
 }
 
-// ── Init ────────────────────────────────────
+// ── Init (deferred for fast first paint) ────
 const startTime = Date.now();
-resize();
-initParticles();
-initDataStreams();
-initWaveform();
-updateClock();
-updateUptime();
-updateMemoryStatus();
-setInterval(updateClock, 1000);
-setInterval(updateUptime, 1000);
-setInterval(updateMemoryStatus, 30000);
-checkServerHealth();
-setInterval(checkServerHealth, 15000);
 
-// Pre-warm speech recognition on first user interaction
-let _speechWarmed = false;
-let _warmupRec = null;
+function boot() {
+  resize();
+  updateClock();
+  updateUptime();
+  setInterval(updateClock, 1000);
+  setInterval(updateUptime, 1000);
 
-function warmUpSpeech() {
-  if (_speechWarmed) return;
-  _speechWarmed = true;
+  // Defer heavy initialization for smooth loading screen
+  setTimeout(() => {
+    preinitSpeech();
+    initParticles();
+    initEnergyMotes();
+    initWaveform();
+    updateMemoryStatus();
+    setInterval(updateMemoryStatus, 30000);
+    checkServerHealth();
+    setInterval(checkServerHealth, 15000);
+
+    // Hide boot screen
+    const bootScreen = document.getElementById('bootScreen');
+    bootScreen.classList.add('hidden');
+    setTimeout(() => { if (bootScreen.parentNode) bootScreen.remove(); }, 600);
+
+    // Start render loop
+    render();
+  }, 80);
+}
+
+// Pre-initialize speech recognition (create object without starting, avoids mic conflict)
+function preinitSpeech() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) return;
   try {
-    _warmupRec = new SpeechRecognition();
-    _warmupRec.continuous = false;
-    _warmupRec.interimResults = false;
-    _warmupRec.lang = 'zh-CN';
-    _warmupRec.onresult = () => {};
-    _warmupRec.onerror = () => {};
-    _warmupRec.onend = () => { _warmupRec = null; };
-    _warmupRec.start();
-    setTimeout(() => {
-      try { if (_warmupRec) { _warmupRec.abort(); _warmupRec = null; } } catch(e) {}
-    }, 200);
-  } catch(e) { _warmupRec = null; }
+    recognition = new SpeechRecognition();
+    recognition.lang = 'zh-CN';
+    recognition.interimResults = false;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+  } catch(e) { recognition = null; }
 }
-document.addEventListener('click', warmUpSpeech, { once: true });
-document.addEventListener('keydown', warmUpSpeech, { once: true });
 
-render();
-
+// Start boot sequence immediately (loading screen already visible)
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', boot);
+} else {
+  boot();
+}
 </script>
 </body>
 </html>

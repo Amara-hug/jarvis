@@ -1,7 +1,5 @@
 """LLM client wrapper — DeepSeek API (OpenAI-compatible)."""
 
-from openai import OpenAI
-
 from jarvis.config import config
 
 
@@ -12,8 +10,9 @@ class LLMClient:
         self._client = None
 
     @property
-    def client(self) -> OpenAI:
+    def client(self):
         if self._client is None:
+            from openai import OpenAI  # lazy import for fast server startup
             config.validate()
             self._client = OpenAI(
                 api_key=config.DEEPSEEK_API_KEY,

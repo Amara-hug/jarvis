@@ -14,19 +14,12 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from jarvis.llm import get_llm
 from jarvis.config import config
-from jarvis.persona import (
-    build_system_prompt,
-    detect_emotion,
-    extract_memories,
-    save_extracted_memories,
-)
 from jarvis.memory.short_term import get_short_term
+from jarvis.memory.long_term import long_term
 
 # Cache last detected emotion for next-turn system prompt
 _last_emotion = "neutral"
-from jarvis.memory.long_term import long_term
 
 app = FastAPI(title="Jarvis", version="1.0")
 WEB_DIR = Path(__file__).parent / "web"
@@ -52,6 +45,7 @@ async def chat(req: ChatRequest):
 
     async def _stream():
         global _last_emotion
+        from jarvis.persona import build_system_prompt
         loop = asyncio.get_event_loop()
         request_id = str(uuid.uuid4())[:8]
         yield _sse("meta", json.dumps({"request_id": request_id}))
@@ -90,6 +84,7 @@ async def chat(req: ChatRequest):
 
         def _llm_runner():
             from jarvis.tools import TOOLS
+            from jarvis.llm import get_llm
             llm = get_llm()
             full = ""
             try:
@@ -153,6 +148,7 @@ async def chat(req: ChatRequest):
         # 6. 后台: 情绪检测 + 记忆提取 (不阻塞响应)
         def _background_tasks():
             global _last_emotion
+            from jarvis.persona import detect_emotion, extract_memories, save_extracted_memories
             try:
                 emotion = detect_emotion(user_message)
                 if isinstance(emotion, dict):
