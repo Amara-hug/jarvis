@@ -76,17 +76,18 @@ class LLMClient:
     def chat_with_tools(self, system_prompt: str, messages: list[dict],
                          tools: list[dict], model: str | None = None):
         """
-        带工具调用的流式对话。先让 LLM 决定是否调用工具，
-        如果需要则执行工具并将结果反馈给 LLM 生成最终回复。
+        带工具调用的流式对话。先用快模型决定是否调用工具，
+        再用强模型生成流式最终回复。
         """
-        model = model or config.CORE_MODEL
+        decision_model = model or config.LIGHT_MODEL
+        streaming_model = config.CORE_MODEL
 
         api_messages = [{"role": "system", "content": system_prompt}]
         api_messages += messages
 
-        # First call: LLM decides whether to use tools (shorter for speed)
+        # First call: fast model decides whether to use tools
         response = self.client.chat.completions.create(
-            model=model,
+            model=decision_model,
             max_tokens=512,
             messages=api_messages,
             tools=tools,
@@ -143,9 +144,10 @@ class LLMClient:
                         "content": json.dumps(result, ensure_ascii=False),
                     })
 
-            # Second call: generate final response (streaming)
+            # Second call: strong model generates streaming response
+            yield ("__status__", "generating")
             final_response = self.client.chat.completions.create(
-                model=model,
+                model=streaming_model,
                 max_tokens=1024,
                 messages=api_messages,
                 stream=True,
@@ -160,6 +162,7 @@ class LLMClient:
             yield ("__done__", full_text)
         else:
             # No tool call — LLM responded directly
+            yield ("__status__", "generating")
             content = msg.content or ""
             api_messages.append({"role": "assistant", "content": content})
             yield content

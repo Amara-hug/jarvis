@@ -286,7 +286,8 @@ let currentState = STATE.IDLE;
 let t = 0;
 
 // ── Particles ──────────────────────────────
-const MAX_PARTICLES = 40;
+const MAX_PARTICLES = 100;
+const TRAIL_LENGTH = 2;
 let particles = [];
 
 function spawnParticle(bright) {
@@ -302,6 +303,7 @@ function spawnParticle(bright) {
     life: Math.random(),
     maxLife: 0.3 + Math.random() * 0.7,
     hue: 190 + Math.random() * 20,
+    trail: [],
   };
 }
 
@@ -327,21 +329,41 @@ window.addEventListener('resize', () => {
   initParticles();
 });
 
+// ── Pet Data Streams ─────────────────────
+let petDataStreams = null;
+function drawPetDataStreams() {
+  if (!petDataStreams) {
+    petDataStreams = [];
+    for (let i = 0; i < 4; i++) {
+      petDataStreams.push({ x: Math.random() * 300, y: -10, speed: 0.2 + Math.random() * 0.4, text: Math.random() > 0.5 ? '01' : '10', alpha: 0.02 + Math.random() * 0.04 });
+    }
+  }
+  ctx.font = '7px monospace';
+  for (const s of petDataStreams) {
+    s.y += s.speed;
+    if (s.y > H + 20) { s.y = -10; s.x = Math.random() * W; }
+    ctx.fillStyle = `rgba(0,200,240,${s.alpha})`;
+    ctx.fillText(s.text, s.x, s.y);
+  }
+}
+
 // ── Draw Core Ring ─────────────────────────
 function drawCore() {
   const speeds = { idle: 0.3, waking: 1.5, listening: 0.8, thinking: 2.0, speaking: 0.6 };
   const alphas = { idle: 0.5, waking: 1.0, listening: 0.8, thinking: 1.0, speaking: 0.7 };
   const radii = { idle: 28, waking: 35, listening: 32, thinking: 30, speaking: 30 };
+  const baseHues = { idle: 195, waking: 190, listening: 185, thinking: 210, speaking: 192 };
 
   const speed = speeds[currentState] || speeds.idle;
   const alpha = alphas[currentState] || alphas.idle;
   const radius = radii[currentState] || radii.idle;
+  const baseH = baseHues[currentState] || 195;
 
   // Central glow
   const glowAlpha = 0.06 + Math.sin(t * 0.03) * 0.04;
   const glowSize = currentState === STATE.WAKING ? 40 : currentState === STATE.LISTENING ? 30 : 25;
   const glow = ctx.createRadialGradient(cx, cy, 5, cx, cy, glowSize + 50);
-  glow.addColorStop(0, `rgba(0,212,255,${glowAlpha + 0.06})`);
+  glow.addColorStop(0, `hsla(${baseH + Math.sin(t * 0.02) * 8}, 80%, 60%, ${glowAlpha + 0.06})`);
   glow.addColorStop(1, 'rgba(0,212,255,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(cx - 100, cy - 100, 200, 200);
@@ -349,14 +371,15 @@ function drawCore() {
   // Ring
   const angle = t * speed * 0.01;
   const arcLen = Math.PI * 1.4;
+  const hueShift = baseH + Math.sin(t * 0.015) * 6;
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
 
-  ctx.strokeStyle = `rgba(0,200,240,${alpha})`;
+  ctx.strokeStyle = `hsla(${hueShift}, 80%, 65%, ${alpha})`;
   ctx.lineWidth = 1.2;
-  ctx.shadowColor = `rgba(0,212,255,${alpha * 0.8})`;
+  ctx.shadowColor = `hsla(${hueShift}, 80%, 55%, ${alpha * 0.8})`;
   ctx.shadowBlur = 10;
 
   ctx.beginPath();
@@ -366,7 +389,7 @@ function drawCore() {
   // Tip dot
   const tipX = Math.cos(arcLen / 2) * radius;
   const tipY = Math.sin(arcLen / 2) * radius;
-  ctx.fillStyle = `rgba(180,240,255,${alpha + 0.2})`;
+  ctx.fillStyle = `hsla(${hueShift + 10}, 90%, 80%, ${alpha + 0.2})`;
   ctx.beginPath();
   ctx.arc(tipX, tipY, 2, 0, Math.PI * 2);
   ctx.fill();
@@ -375,7 +398,7 @@ function drawCore() {
 
   // Center dot
   const dotAlpha = 0.4 + Math.sin(t * 0.04) * 0.3;
-  ctx.fillStyle = `rgba(200,240,255,${dotAlpha})`;
+  ctx.fillStyle = `hsla(${hueShift + 10}, 90%, 85%, ${dotAlpha})`;
   ctx.shadowColor = 'rgba(0,212,255,0.8)';
   ctx.shadowBlur = 12;
   ctx.beginPath();
@@ -442,6 +465,20 @@ function drawParticles() {
     if (p.x > W + 30) p.x = -30;
     if (p.y < -30) p.y = H + 30;
     if (p.y > H + 30) p.y = -30;
+
+    // Trail
+    p.trail.push({ x: p.x, y: p.y });
+    if (p.trail.length > TRAIL_LENGTH) p.trail.shift();
+    for (let ti = 1; ti < p.trail.length; ti++) {
+      const tAlpha = p.alpha * fade * (ti / p.trail.length) * 0.2;
+      ctx.strokeStyle = `hsla(${p.hue}, 80%, 70%, ${tAlpha})`;
+      ctx.lineWidth = p.size * 0.35;
+      ctx.beginPath();
+      ctx.moveTo(p.trail[ti - 1].x, p.trail[ti - 1].y);
+      ctx.lineTo(p.trail[ti].x, p.trail[ti].y);
+      ctx.stroke();
+    }
+    if (p.life === 0) p.trail = [];
 
     ctx.fillStyle = `hsla(${p.hue}, 80%, 70%, ${p.alpha * fade})`;
     ctx.beginPath();
@@ -1044,6 +1081,7 @@ function render() {
   if (t > 100000) t = 0;
   resize();
   ctx.clearRect(0, 0, W, H);
+  drawPetDataStreams();
   drawParticles();
   drawCore();
   requestAnimationFrame(render);

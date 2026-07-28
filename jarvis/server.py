@@ -101,6 +101,11 @@ async def chat(req: ChatRequest):
                     if isinstance(chunk, tuple) and chunk[0] == "__done__":
                         full = chunk[1]
                         break
+                    if isinstance(chunk, tuple) and chunk[0] == "__status__":
+                        loop.call_soon_threadsafe(
+                            lambda s=chunk[1]: q.put_nowait(("status", s))
+                        )
+                        continue
                     full += chunk
                     loop.call_soon_threadsafe(
                         lambda c=chunk: q.put_nowait(("text", c))
@@ -129,6 +134,8 @@ async def chat(req: ChatRequest):
             if msg_type == "text":
                 full_text += str(payload)
                 yield _sse("text", json.dumps({"text": str(payload)}))
+            elif msg_type == "status":
+                yield _sse("status", json.dumps({"state": str(payload)}))
             elif msg_type == "done":
                 full_text = str(payload)
                 break

@@ -77,6 +77,7 @@ def run_desktop():
     print("  ║   唤醒我                    ║")
     print("  ║   点击宠物 → 展开全屏界面  ║")
     print("  ║   Ctrl+Shift+J  呼出/隐藏  ║")
+    print("  ║   Ctrl+M  全局语音输入      ║")
     print("  ║   ESC 缩回桌面宠物         ║")
     print("  ╚══════════════════════════════╝")
     print()

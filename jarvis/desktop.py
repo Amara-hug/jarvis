@@ -262,21 +262,46 @@ class JarvisDesktopApp:
         def on_activate():
             self._toggle_window()
 
-        # Ctrl+Shift+J
+        def on_mic_activate():
+            """Trigger mic via global Ctrl+M — works even when window not focused."""
+            window = None
+            if self._active_mode == "immersive" and self._immersive_window:
+                window = self._immersive_window
+            elif self._active_mode == "pet" and self._pet_window:
+                window = self._pet_window
+
+            if window:
+                try:
+                    if self._active_mode == "pet":
+                        window.evaluate_js("onWakeWordDetected()")
+                    else:
+                        window.evaluate_js("toggleMic()")
+                except Exception:
+                    pass
+
+        # Ctrl+Shift+J — toggle window visibility
         hotkey = keyboard.HotKey(
             keyboard.HotKey.parse('<ctrl>+<shift>+j'),
             on_activate
         )
 
+        # Ctrl+M — activate voice input
+        mic_hotkey = keyboard.HotKey(
+            keyboard.HotKey.parse('<ctrl>+m'),
+            on_mic_activate
+        )
+
         def on_press(key):
             try:
                 hotkey.press(key)
+                mic_hotkey.press(key)
             except Exception:
                 pass
 
         def on_release(key):
             try:
                 hotkey.release(key)
+                mic_hotkey.release(key)
             except Exception:
                 pass
 

@@ -20,6 +20,10 @@ class Config:
     CORE_MODEL: str = "deepseek-v4-pro"
     LIGHT_MODEL: str = "deepseek-v4-flash"
 
+    # TTS — Edge neural voice
+    TTS_VOICE: str = os.getenv("JARVIS_TTS_VOICE", "zh-CN-XiaoxiaoNeural")
+    TTS_RATE: str = os.getenv("JARVIS_TTS_RATE", "+3%")
+
     # Memory
     CHROMA_PATH: str = str(PROJECT_ROOT / "chroma_data")
     SQLITE_PATH: str = str(PROJECT_ROOT / "jarvis_data.db")
