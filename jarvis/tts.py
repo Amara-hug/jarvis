@@ -9,14 +9,14 @@ import edge_tts
 from jarvis.config import config
 
 # Available Chinese neural voices (all free via edge-tts):
-#   zh-CN-XiaoxiaoNeural — Female, warm, gentle — recommended default
-#   zh-CN-YunxiNeural    — Male, lively, sunshine
-#   zh-CN-YunjianNeural  — Male, passionate, novel-style
+#   zh-CN-YunfengNeural  — Male, deep, mature — recommended default (Jarvis persona)
 #   zh-CN-YunyangNeural  — Male, professional, news anchor
+#   zh-CN-YunjianNeural  — Male, passionate, novel-style
+#   zh-CN-YunxiNeural    — Male, lively, sunshine
 #   zh-CN-YunxiaNeural   — Male, cute, cartoon style
-#   zh-CN-XiaoyiNeural   — Female, cheerful, lively
-#   zh-CN-YunfengNeural  — Male, deep, mature
+#   zh-CN-XiaoxiaoNeural — Female, warm, gentle
 #   zh-CN-XiaohanNeural  — Female, soft, gentle
+#   zh-CN-XiaoyiNeural   — Female, cheerful, lively
 
 
 logger = logging.getLogger(__name__)

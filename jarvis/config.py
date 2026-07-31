@@ -26,8 +26,8 @@ class Config:
     LIGHT_MODEL: str = "deepseek-v4-flash"
 
     # TTS — Edge neural voice
-    TTS_VOICE: str = os.getenv("JARVIS_TTS_VOICE", "zh-CN-XiaoxiaoNeural")
-    TTS_RATE: str = os.getenv("JARVIS_TTS_RATE", "+3%")
+    TTS_VOICE: str = os.getenv("JARVIS_TTS_VOICE", "zh-CN-YunfengNeural")
+    TTS_RATE: str = os.getenv("JARVIS_TTS_RATE", "-5%")
     TTS_TIMEOUT_SECONDS: float = float(os.getenv("JARVIS_TTS_TIMEOUT_SECONDS", "45"))
     TTS_RETRIES: int = int(os.getenv("JARVIS_TTS_RETRIES", "1"))
     TTS_CACHE_SIZE: int = int(os.getenv("JARVIS_TTS_CACHE_SIZE", "24"))
