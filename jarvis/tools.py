@@ -11,11 +11,96 @@ import sys
 import platform
 import uuid
 import time as time_module
+import threading
+import webbrowser
+import logging
+from dataclasses import dataclass
+from collections import OrderedDict
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+SENSITIVE_TOOLS = {"take_screenshot", "read_clipboard", "write_clipboard"}
+
+
+@dataclass
+class PendingApproval:
+    event: threading.Event
+    approved: bool | None
+    created_at: float
+    request_id: str
+    tool_name: str
+
+
+_approval_lock = threading.Lock()
+_pending_approvals: dict[str, PendingApproval] = {}
+
+
+def tool_requires_approval(name: str) -> bool:
+    return name in SENSITIVE_TOOLS
+
+
+def create_tool_approval(name: str, arguments: dict, request_id: str) -> dict:
+    approval_id = str(uuid.uuid4())
+    labels = {
+        "take_screenshot": "查看当前屏幕内容",
+        "read_clipboard": "读取剪贴板内容",
+        "write_clipboard": "修改剪贴板内容",
+    }
+    detail = labels.get(name, name)
+    if name == "write_clipboard":
+        text = str(arguments.get("text", ""))
+        preview = text.replace("\n", " ")[:80]
+        detail = f"写入剪贴板：{preview}{'…' if len(text) > 80 else ''}"
+    pending = PendingApproval(
+        event=threading.Event(), approved=None, created_at=time_module.time(),
+        request_id=request_id, tool_name=name,
+    )
+    with _approval_lock:
+        _pending_approvals[approval_id] = pending
+    return {
+        "approval_id": approval_id,
+        "request_id": request_id,
+        "tool_name": name,
+        "title": "需要你的确认",
+        "detail": detail,
+        "expires_in": 90,
+    }
+
+
+def resolve_tool_approval(approval_id: str, approved: bool) -> bool:
+    with _approval_lock:
+        pending = _pending_approvals.get(approval_id)
+        if not pending:
+            return False
+        pending.approved = bool(approved)
+        pending.event.set()
+    return True
+
+
+def wait_for_tool_approval(approval_id: str, cancel_event=None,
+                           timeout: float = 90.0) -> bool:
+    deadline = time_module.monotonic() + timeout
+    try:
+        while time_module.monotonic() < deadline:
+            with _approval_lock:
+                pending = _pending_approvals.get(approval_id)
+            if not pending:
+                return False
+            if pending.event.wait(timeout=0.25):
+                return bool(pending.approved)
+            if cancel_event and cancel_event.is_set():
+                return False
+        return False
+    finally:
+        with _approval_lock:
+            _pending_approvals.pop(approval_id, None)
 
 # ── Tool Registry ──────────────────────────────────────────
 
 TOOLS = []
+TOOL_SCHEMAS = {}
 
 
 def register(name: str, description: str, parameters: dict, handler: callable):
@@ -28,55 +113,89 @@ def register(name: str, description: str, parameters: dict, handler: callable):
             "parameters": parameters,
         },
     })
+    TOOL_SCHEMAS[name] = parameters
     return handler
+
+
+def _validate_arguments(name: str, arguments: dict) -> str | None:
+    schema = TOOL_SCHEMAS.get(name)
+    if schema is None:
+        return None
+    if not isinstance(arguments, dict):
+        return "工具参数必须是对象"
+    properties = schema.get("properties", {})
+    for required in schema.get("required", []):
+        if required not in arguments:
+            return f"缺少参数: {required}"
+    unexpected = set(arguments) - set(properties)
+    if unexpected:
+        return f"不支持的参数: {', '.join(sorted(unexpected))}"
+    for key, value in arguments.items():
+        spec = properties.get(key, {})
+        expected = spec.get("type")
+        if expected == "string" and not isinstance(value, str):
+            return f"参数 {key} 必须是字符串"
+        if expected == "integer" and (not isinstance(value, int) or isinstance(value, bool)):
+            return f"参数 {key} 必须是整数"
+        if isinstance(value, str) and len(value) > spec.get("maxLength", 100000):
+            return f"参数 {key} 过长"
+        if isinstance(value, int):
+            if "minimum" in spec and value < spec["minimum"]:
+                return f"参数 {key} 小于允许范围"
+            if "maximum" in spec and value > spec["maximum"]:
+                return f"参数 {key} 超出允许范围"
+    return None
 
 
 # ── Tool Handlers ──────────────────────────────────────────
 
 def _find_exe_by_name(name: str) -> str | None:
     """Search for an executable using PowerShell (App Paths registry + PATH)."""
-    ps_script = f'''
+    ps_script = '''
 $ErrorActionPreference = 'SilentlyContinue'
-$name = '{name}'
+$name = $env:JARVIS_APP_QUERY
 
 # 1. Search App Paths registry (both 64-bit and 32-bit)
 $paths = @(
     'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\',
     'HKLM:\\Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\'
 )
-foreach ($base in $paths) {{
+foreach ($base in $paths) {
     $items = Get-ChildItem $base -ErrorAction SilentlyContinue
-    foreach ($item in $items) {{
+    foreach ($item in $items) {
         $itemName = $item.PSChildName
-        if ($itemName -like "*$name*") {{
+        if ($itemName -like "*$name*") {
             $val = (Get-ItemProperty "$base$itemName" -ErrorAction SilentlyContinue)
-            if ($val.'(Default)') {{ $val.'(Default)' }}
-            elseif ($val.Path) {{ Join-Path $val.Path $itemName }}
-        }}
-    }}
-}}
+            if ($val.'(Default)') { $val.'(Default)' }
+            elseif ($val.Path) { Join-Path $val.Path $itemName }
+        }
+    }
+}
 
 # 2. Search Start Menu shortcuts
 $startMenu = [Environment]::GetFolderPath('CommonPrograms')
 $shortcuts = Get-ChildItem "$startMenu" -Recurse -Filter "*.lnk" -ErrorAction SilentlyContinue
-foreach ($sc in $shortcuts) {{
-    if ($sc.BaseName -like "*$name*") {{
+foreach ($sc in $shortcuts) {
+    if ($sc.BaseName -like "*$name*") {
         $WshShell = New-Object -ComObject WScript.Shell
         $target = $WshShell.CreateShortcut($sc.FullName).TargetPath
-        if ($target) {{ $target }}
-    }}
-}}
+        if ($target) { $target }
+    }
+}
 
 # 3. Check PATH
 $cmd = (Get-Command "$name.exe" -ErrorAction SilentlyContinue).Source
-if ($cmd) {{ $cmd }}
+if ($cmd) { $cmd }
 '''
     try:
         CREATE_NO_WINDOW = 0x08000000
+        env = os.environ.copy()
+        env["JARVIS_APP_QUERY"] = name[:160]
         result = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
             capture_output=True, text=True, timeout=3,
             creationflags=CREATE_NO_WINDOW,
+            env=env,
         )
         lines = [l.strip() for l in result.stdout.splitlines() if l.strip()]
         if lines:
@@ -91,6 +210,15 @@ def _open_app_handler(app_name: str) -> dict:
     import shutil
 
     key = app_name.lower().strip()
+
+    # Explicit executable/shortcut paths are allowed, but command scripts are not.
+    direct_path = os.path.abspath(os.path.expandvars(app_name.strip().strip('"')))
+    if os.path.isfile(direct_path) and os.path.splitext(direct_path)[1].lower() in {".exe", ".com", ".lnk"}:
+        try:
+            os.startfile(direct_path)
+            return {"success": True, "message": f"已打开 {app_name}"}
+        except Exception as e:
+            return {"success": False, "message": f"无法启动 {app_name}: {e}"}
 
     # Known install paths for apps that might not be in PATH or registry
     _COMMON_PATHS = [
@@ -195,7 +323,7 @@ def _open_app_handler(app_name: str) -> dict:
     protocol = _PROTOCOLS.get(key)
     if protocol:
         try:
-            subprocess.Popen(f'cmd /c start "" "{protocol}"', shell=True)
+            os.startfile(protocol)
             return {"success": True, "message": f"已打开 {app_name}"}
         except Exception as e:
             return {"success": False, "message": f"无法打开 {app_name}: {e}"}
@@ -212,17 +340,13 @@ def _open_app_handler(app_name: str) -> dict:
     fallback = _FALLBACK_PROTOCOLS.get(key)
     if fallback:
         try:
-            subprocess.Popen(f'cmd /c start "" "{fallback}"', shell=True)
+            os.startfile(fallback)
             return {"success": True, "message": f"已打开 {app_name}"}
         except Exception as e:
             return {"success": False, "message": f"无法打开 {app_name}: {e}"}
 
-    # ── Step 6: Last resort ──
-    try:
-        subprocess.Popen(f'cmd /c start "" "{app_name}"', shell=True)
-        return {"success": True, "message": f"已尝试打开 {app_name}"}
-    except Exception as e:
-        return {"success": False, "message": f"无法打开 {app_name}: 应用未找到。请确认路径或尝试从开始菜单手动启动。"}
+    # Never pass model-provided text to a command shell as a fallback.
+    return {"success": False, "message": f"无法打开 {app_name}: 应用未找到。请确认名称或提供 .exe 路径。"}
 
 
 def _search_web_handler(query: str) -> dict:
@@ -230,13 +354,15 @@ def _search_web_handler(query: str) -> dict:
     import urllib.parse
     url = f"https://www.google.com/search?q={urllib.parse.quote(query)}"
     try:
-        subprocess.Popen(["start", url], shell=True)
+        if not webbrowser.open(url):
+            raise RuntimeError("default browser rejected the URL")
         return {"success": True, "message": f"已在浏览器中搜索: {query}"}
     except Exception as e:
         # Fallback: Bing
         try:
             url = f"https://cn.bing.com/search?q={urllib.parse.quote(query)}"
-            subprocess.Popen(["start", url], shell=True)
+            if not webbrowser.open(url):
+                raise RuntimeError("default browser rejected the URL")
             return {"success": True, "message": f"已在浏览器中搜索: {query}"}
         except Exception:
             return {"success": False, "message": f"搜索失败: {str(e)}"}
@@ -282,7 +408,7 @@ def _read_clipboard_handler() -> dict:
     try:
         CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
         result = subprocess.run(
-            ["powershell", "-Command", "Get-Clipboard"],
+            ["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
             capture_output=True, text=True, timeout=5,
             creationflags=CREATE_NO_WINDOW,
         )
@@ -300,25 +426,27 @@ def _write_clipboard_handler(text: str) -> dict:
     """Write text to clipboard via PowerShell."""
     try:
         CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-        encoded = text.replace("'", "''")
         subprocess.run(
-            ["powershell", "-Command", f"Set-Clipboard -Value '{encoded}'"],
-            capture_output=True, timeout=5,
+            ["powershell", "-NoProfile", "-Command", "$input | Set-Clipboard"],
+            input=text, text=True, capture_output=True, timeout=5,
             creationflags=CREATE_NO_WINDOW,
+            check=True,
         )
         return {"success": True, "message": "已复制到剪贴板"}
     except Exception as e:
         return {"success": False, "message": f"写入剪贴板失败: {str(e)}"}
 
 
-_reminders = []
-
-
 def _set_timer_handler(duration_seconds: int, message: str = "时间到") -> dict:
     """Set a countdown timer."""
-    rid = str(uuid.uuid4())
+    from jarvis.memory.long_term import long_term
+
+    duration_seconds = int(duration_seconds)
+    if duration_seconds < 1 or duration_seconds > 365 * 24 * 60 * 60:
+        return {"success": False, "message": "提醒时长必须在 1 秒到 365 天之间"}
+    message = (message or "时间到").strip()[:500]
     fire_at = time_module.time() + duration_seconds
-    _reminders.append({"id": rid, "message": message, "fire_at": fire_at, "fired": False})
+    rid = long_term.create_reminder(message, fire_at)
     return {"success": True, "message": f"计时器已设置: {duration_seconds}秒后提醒", "reminder_id": rid}
 
 
@@ -332,6 +460,7 @@ register(
         "properties": {
             "app_name": {
                 "type": "string",
+                "maxLength": 160,
                 "description": "要打开的应用程序名称或路径，例如: 记事本、计算器、edge、vscode、设置",
             },
         },
@@ -348,6 +477,7 @@ register(
         "properties": {
             "query": {
                 "type": "string",
+                "maxLength": 500,
                 "description": "搜索关键词",
             },
         },
@@ -373,7 +503,7 @@ register(
     parameters={
         "type": "object",
         "properties": {
-            "region": {"type": "string", "description": "截取区域: 'full' 表示全屏"},
+            "region": {"type": "string", "maxLength": 20, "description": "截取区域: 'full' 表示全屏"},
         },
         "required": [],
     },
@@ -392,7 +522,7 @@ register(
     description="将文本写入剪贴板。当用户说'复制这个'、'把这个放到剪贴板'时使用。",
     parameters={
         "type": "object",
-        "properties": {"text": {"type": "string", "description": "要写入剪贴板的文本内容"}},
+        "properties": {"text": {"type": "string", "maxLength": 100000, "description": "要写入剪贴板的文本内容"}},
         "required": ["text"],
     },
     handler=_write_clipboard_handler,
@@ -404,8 +534,8 @@ register(
     parameters={
         "type": "object",
         "properties": {
-            "duration_seconds": {"type": "integer", "description": "倒计时秒数"},
-            "message": {"type": "string", "description": "提醒内容"},
+            "duration_seconds": {"type": "integer", "minimum": 1, "maximum": 31536000, "description": "倒计时秒数"},
+            "message": {"type": "string", "maxLength": 500, "description": "提醒内容"},
         },
         "required": ["duration_seconds", "message"],
     },
@@ -426,12 +556,78 @@ HANDLER_MAP = {
 }
 
 
-def execute_tool(name: str, arguments: dict) -> dict:
-    """Execute a tool by name with given arguments. Returns result dict."""
+_tool_cache_lock = threading.Lock()
+_tool_result_cache: OrderedDict[str, dict] = OrderedDict()
+_tool_inflight: dict[str, threading.Event] = {}
+
+
+def execute_tool(name: str, arguments: dict, request_id: str | None = None,
+                 tool_call_id: str | None = None,
+                 approval_granted: bool = False) -> dict:
+    """Execute a tool once per request/tool-call pair.
+
+    Frontend reconnects and model retries can replay a tool call. The
+    idempotency cache prevents launching an app, writing the clipboard, or
+    creating a timer twice for the same logical request.
+    """
+    started_at = time_module.perf_counter()
     handler = HANDLER_MAP.get(name)
     if not handler:
         return {"success": False, "message": f"未知工具: {name}"}
+    validation_error = _validate_arguments(name, arguments)
+    if validation_error:
+        return {"success": False, "message": validation_error}
+    if tool_requires_approval(name) and not approval_granted:
+        return {"success": False, "message": "敏感操作尚未获得用户确认"}
+
+    cache_key = None
+    owner = True
+    wait_event = None
+    if request_id and tool_call_id:
+        cache_key = f"{request_id}:{tool_call_id}"
+        if name in {"open_app", "search_web", "write_clipboard", "set_timer"}:
+            from jarvis.memory.long_term import long_term
+            persisted = long_term.get_tool_result(cache_key)
+            if persisted is not None:
+                return persisted
+        with _tool_cache_lock:
+            cached = _tool_result_cache.get(cache_key)
+            if cached is not None:
+                _tool_result_cache.move_to_end(cache_key)
+                return dict(cached)
+            wait_event = _tool_inflight.get(cache_key)
+            if wait_event is None:
+                wait_event = threading.Event()
+                _tool_inflight[cache_key] = wait_event
+            else:
+                owner = False
+
+    if not owner and wait_event:
+        wait_event.wait(timeout=30)
+        with _tool_cache_lock:
+            cached = _tool_result_cache.get(cache_key)
+            if cached is not None:
+                return dict(cached)
+        return {"success": False, "message": f"工具 {name} 的重复请求等待超时"}
+
     try:
-        return handler(**arguments)
+        result = handler(**arguments)
     except Exception as e:
-        return {"success": False, "message": f"执行 {name} 失败: {str(e)}"}
+        result = {"success": False, "message": f"执行 {name} 失败: {str(e)}"}
+
+    if cache_key and wait_event:
+        if name in {"open_app", "search_web", "write_clipboard", "set_timer"}:
+            from jarvis.memory.long_term import long_term
+            long_term.save_tool_result(cache_key, name, result)
+        with _tool_cache_lock:
+            _tool_result_cache[cache_key] = dict(result)
+            _tool_result_cache.move_to_end(cache_key)
+            while len(_tool_result_cache) > 128:
+                _tool_result_cache.popitem(last=False)
+            _tool_inflight.pop(cache_key, None)
+            wait_event.set()
+    from jarvis.diagnostics import record_metric
+    record_metric("tool", started_at, bool(result.get("success")), name)
+    logger.info("tool name=%s request_id=%s success=%s",
+                name, request_id or "none", bool(result.get("success")))
+    return result

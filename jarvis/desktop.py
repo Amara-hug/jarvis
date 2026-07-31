@@ -6,29 +6,65 @@ import os
 import threading
 import time
 
-import uvicorn
-from jarvis.server import app
-from jarvis.config import RuntimeConfig
+# Heavy desktop and web dependencies are loaded on the threads that use them.
+# Keeping this module light makes the command respond immediately after launch.
+webview = None
+pystray = None
+Image = None
+ImageDraw = None
+keyboard = None
+HAS_WEBVIEW = False
+HAS_TRAY = False
+HAS_PYNPUT = False
 
-# Graceful import with fallback
-try:
-    import webview
-    HAS_WEBVIEW = True
-except ImportError:
-    HAS_WEBVIEW = False
 
-try:
-    import pystray
-    from PIL import Image, ImageDraw
-    HAS_TRAY = True
-except ImportError:
-    HAS_TRAY = False
+def _load_webview():
+    global webview, HAS_WEBVIEW
+    try:
+        # Voice replies are initiated by the assistant rather than a mouse
+        # click. Allow WebView2 to play that neural audio without silently
+        # rejecting Audio.play() as non-user-initiated autoplay.
+        browser_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+        autoplay_arg = "--autoplay-policy=no-user-gesture-required"
+        if autoplay_arg not in browser_args:
+            os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+                f"{browser_args} {autoplay_arg}".strip()
+            )
+        import webview as _webview
+        webview = _webview
+        HAS_WEBVIEW = True
+    except ImportError:
+        HAS_WEBVIEW = False
 
-try:
-    from pynput import keyboard
-    HAS_PYNPUT = True
-except ImportError:
-    HAS_PYNPUT = False
+
+def _load_optional_integrations():
+    global pystray, Image, ImageDraw, keyboard, HAS_TRAY, HAS_PYNPUT
+    try:
+        import pystray as _pystray
+        from PIL import Image as _Image, ImageDraw as _ImageDraw
+        pystray, Image, ImageDraw = _pystray, _Image, _ImageDraw
+        HAS_TRAY = True
+    except ImportError:
+        HAS_TRAY = False
+
+    try:
+        from pynput import keyboard as _keyboard
+        keyboard = _keyboard
+        HAS_PYNPUT = True
+    except ImportError:
+        HAS_PYNPUT = False
+
+
+STARTUP_HTML = """<!doctype html>
+<html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{display:grid;place-items:center;background:radial-gradient(circle at 50% 48%,#06233a 0,#020912 38%,#010308 72%);color:#7cecff;font-family:Segoe UI,Microsoft YaHei,sans-serif}
+.frame{position:absolute;inset:10px;border:1px solid rgba(54,222,255,.2);clip-path:polygon(0 12px,12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%)}
+.core{position:relative;width:72px;height:72px;border:1px solid rgba(81,231,255,.65);border-radius:50%;box-shadow:0 0 32px rgba(0,200,255,.22),inset 0 0 20px rgba(0,200,255,.12);animation:p 1.4s ease-in-out infinite}
+.core:before,.core:after{content:'';position:absolute;border-radius:50%;inset:8px;border:1px dashed rgba(82,229,255,.42);animation:r 3s linear infinite}.core:after{inset:25px;background:#8af3ff;border:0;box-shadow:0 0 18px #28d8ff;animation:p .9s ease-in-out infinite}
+.label{position:absolute;top:calc(50% + 54px);font-size:9px;letter-spacing:4px;opacity:.68}.tag{position:absolute;left:19px;top:17px;font-size:8px;letter-spacing:2px;opacity:.45}
+@keyframes r{to{transform:rotate(360deg)}}@keyframes p{50%{opacity:.55;transform:scale(.96)}}
+</style></head><body><div class="frame"></div><div class="tag">JARVIS // BOOT</div><div class="core"></div><div class="label">NEURAL CORE ONLINE</div></body></html>"""
 
 
 class JarvisDesktopApp:
@@ -42,10 +78,16 @@ class JarvisDesktopApp:
         self._hotkey_listener = None
         self._server_thread = None
         self._active_mode = "pet"  # "pet" or "immersive"
+        self._server_ready = False
+        self._frontend_ready = {"pet": False, "immersive": False}
+        self._pending_mic = False
+        self._integrations_thread = None
 
     # ── Server ──────────────────────────────────────────
 
     def _start_server(self):
+        import uvicorn
+        from jarvis.server import app
         config = uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning")
         server = uvicorn.Server(config)
         server.run()
@@ -67,6 +109,14 @@ class JarvisDesktopApp:
         self_ref = self
 
         class JarvisAPI:
+            def frontend_ready(self_js, mode):
+                if mode not in self_ref._frontend_ready:
+                    return
+                self_ref._frontend_ready[mode] = True
+                if self_ref._pending_mic and mode == self_ref._active_mode:
+                    self_ref._pending_mic = False
+                    threading.Thread(target=self_ref._dispatch_mic, daemon=True).start()
+
             def switch_to_immersive(self_js):
                 if self_ref._pet_window:
                     try: self_ref._pet_window.hide()
@@ -120,6 +170,7 @@ class JarvisDesktopApp:
                 return {"width": w, "height": h}
 
             def save_pet_position(self_js, x, y):
+                from jarvis.config import RuntimeConfig
                 RuntimeConfig.set("pet_x", int(x))
                 RuntimeConfig.set("pet_y", int(y))
 
@@ -129,18 +180,20 @@ class JarvisDesktopApp:
         js_api = JarvisAPI()
 
         # Pet window position: use saved or default bottom-right
+        from jarvis.config import RuntimeConfig
+
         screen_w, screen_h = self._get_screen_dimensions()
-        pet_w, pet_h = 220, 200
+        pet_w, pet_h = 280, 220
         pet_x = RuntimeConfig.get("pet_x", screen_w - pet_w - 40)
         pet_y = RuntimeConfig.get("pet_y", screen_h - pet_h - 60)
         # Ensure position is within screen bounds
-        pet_x = max(0, min(pet_x, screen_w - 40))
-        pet_y = max(0, min(pet_y, screen_h - 40))
+        pet_x = max(0, min(pet_x, screen_w - pet_w))
+        pet_y = max(0, min(pet_y, screen_h - pet_h))
 
         # Create pet window (default visible)
         self._pet_window = webview.create_window(
             "J.A.R.V.I.S. Pet",
-            f"http://127.0.0.1:{self.port}/pet",
+            html=STARTUP_HTML,
             js_api=js_api,
             width=pet_w, height=pet_h,
             x=pet_x, y=pet_y,
@@ -154,7 +207,7 @@ class JarvisDesktopApp:
         # Create immersive window (hidden initially)
         self._immersive_window = webview.create_window(
             "J.A.R.V.I.S.",
-            f"http://127.0.0.1:{self.port}/immersive",
+            html=STARTUP_HTML,
             js_api=js_api,
             fullscreen=True,
             frameless=True,
@@ -170,7 +223,34 @@ class JarvisDesktopApp:
         except Exception:
             pass
 
-        webview.start()
+        # Show the native shell immediately. Backend initialization continues
+        # after the first paint instead of leaving the user waiting in silence.
+        webview.start(self._initialize_after_gui)
+
+    def _initialize_after_gui(self):
+        """Finish startup after the native UI has already painted."""
+        if not self._wait_for_server(timeout=10.0):
+            print("ERROR: Server failed to start within 10 seconds")
+            return
+
+        self._server_ready = True
+        try:
+            self._pet_window.load_url(f"http://127.0.0.1:{self.port}/pet")
+            self._immersive_window.load_url(f"http://127.0.0.1:{self.port}/immersive")
+            self._immersive_window.hide()
+        except Exception as exc:
+            print(f"ERROR: Failed to load Jarvis UI: {exc}")
+
+        threading.Thread(target=self._activate_integrations, daemon=True).start()
+
+    def _activate_integrations(self):
+        """Enable tray and hotkeys as soon as their parallel import completes."""
+        if self._integrations_thread:
+            self._integrations_thread.join()
+        if HAS_TRAY:
+            threading.Thread(target=self._create_tray_icon, daemon=True).start()
+        if HAS_PYNPUT:
+            self._register_hotkey()
 
     def _on_window_closing(self):
         if self._pet_window:
@@ -263,21 +343,8 @@ class JarvisDesktopApp:
             self._toggle_window()
 
         def on_mic_activate():
-            """Trigger mic via global Ctrl+M — works even when window not focused."""
-            window = None
-            if self._active_mode == "immersive" and self._immersive_window:
-                window = self._immersive_window
-            elif self._active_mode == "pet" and self._pet_window:
-                window = self._pet_window
-
-            if window:
-                try:
-                    if self._active_mode == "pet":
-                        window.evaluate_js("onWakeWordDetected()")
-                    else:
-                        window.evaluate_js("toggleMic()")
-                except Exception:
-                    pass
+            """Dispatch without blocking pynput's keyboard listener thread."""
+            threading.Thread(target=self._dispatch_mic, daemon=True).start()
 
         # Ctrl+Shift+J — toggle window visibility
         hotkey = keyboard.HotKey(
@@ -312,6 +379,24 @@ class JarvisDesktopApp:
         self._hotkey_listener.daemon = True
         self._hotkey_listener.start()
 
+    def _dispatch_mic(self):
+        """Activate voice input, or queue it until the frontend is ready."""
+        mode = self._active_mode
+        if not self._frontend_ready.get(mode, False):
+            self._pending_mic = True
+            return
+
+        window = self._immersive_window if mode == "immersive" else self._pet_window
+        if not window:
+            return
+
+        try:
+            window.evaluate_js(
+                "window.activateMicFromHotkey && window.activateMicFromHotkey()"
+            )
+        except Exception:
+            self._pending_mic = True
+
     def _wait_for_server(self, timeout: float = 10.0):
         """Wait until the server is ready to accept connections."""
         import urllib.request
@@ -336,20 +421,16 @@ class JarvisDesktopApp:
         self._server_thread = threading.Thread(target=self._start_server, daemon=True)
         self._server_thread.start()
 
-        # 3. Start tray + hotkey in parallel while waiting for server
-        if HAS_TRAY:
-            tray_thread = threading.Thread(target=self._create_tray_icon, daemon=True)
-            tray_thread.start()
+        # 3. Import tray/hotkey libraries concurrently with the web backend.
+        self._integrations_thread = threading.Thread(
+            target=_load_optional_integrations, daemon=True
+        )
+        self._integrations_thread.start()
 
-        if HAS_PYNPUT:
-            self._register_hotkey()
+        # 4. Load only the critical native window dependency on the main thread.
+        _load_webview()
 
-        # 4. Wait for server to be ready (reduced timeout)
-        if not self._wait_for_server(timeout=5.0):
-            print("ERROR: Server failed to start within 5 seconds")
-            sys.exit(1)
-
-        # 5. Launch windows (blocks until all windows destroyed)
+        # 5. Launch the window immediately (blocks until all windows are destroyed).
         try:
             self._create_windows()
         except KeyboardInterrupt:

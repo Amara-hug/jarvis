@@ -1,0 +1,14 @@
+const fs = require('fs');
+
+for (const file of ['jarvis/web/immersive.html', 'jarvis/web/pet.html']) {
+  const html = fs.readFileSync(file, 'utf8');
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)];
+  if (!scripts.length) throw new Error(`${file}: no script block found`);
+  for (const match of scripts) new Function(match[1]);
+  process.stdout.write(`${file}: JavaScript syntax ok\n`);
+}
+
+for (const file of ['jarvis/web/speech-client.js']) {
+  new Function(fs.readFileSync(file, 'utf8'));
+  process.stdout.write(`${file}: JavaScript syntax ok\n`);
+}

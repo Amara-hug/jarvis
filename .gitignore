@@ -7,3 +7,5 @@ chroma_data/
 venv/
 jarvis_config.json
 *.mp3
+*.log
+models/

@@ -549,11 +549,11 @@ class ProactivityToggle:
 | **轻量 LLM** | DeepSeek (同 API) | 意图分类、记忆提取、情绪识别 |
 | **后端框架** | FastAPI + SSE | 流式聊天 API、REST 端点 |
 | **编排引擎** | 内置 Function Calling | LLM 原生工具调用 (open_app / search_web / take_screenshot / clipboard / timer) |
-| **短期记忆** | 内存队列 (ShortTermMemory) | 最近40轮对话, 6000 token 预算截断 |
-| **长期记忆** | SQLite (LongTermMemory) | 结构化画像数据, 带衰减遗忘 |
-| **语音 TTS** | edge-tts (zh-CN-YunxiNeural) | 中文神经语音, rate +3% |
-| **语音 STT** | Web Speech API | 浏览器内置, 持续唤醒词检测 |
-| **桌面框架** | pywebview 6.x | 双窗口: 桌面宠物 (220x200 置顶无框) + 沉浸模式 (全屏无框) |
+| **短期记忆** | SQLite 会话 + 内存兼容层 | 相关性、近期性混合检索与 token 预算截断 |
+| **长期记忆** | SQLite (LongTermMemory) | 会话、画像、提醒、幂等工具结果，带衰减遗忘 |
+| **语音 TTS** | edge-tts (zh-CN-XiaoxiaoNeural) | 中文神经语音, 按句预取, rate +3% |
+| **语音 STT** | Sherpa-ONNX + Web Speech 降级 | 本地中英 KWS、Silero VAD、流式中文 CTC |
+| **桌面框架** | pywebview 6.x | 双窗口: 桌面宠物 (280x220 置顶无框) + 沉浸模式 (全屏无框) |
 | **桌面截图** | PIL ImageGrab | Base64编码, LLM多模态视觉识别 |
 | **剪贴板** | PowerShell (Get/Set-Clipboard) | 无窗口执行 |
 | **前端渲染** | Canvas 2D API | 粒子引擎 (宠物40粒 / 沉浸150粒) + 旋转光环 |
@@ -561,20 +561,21 @@ class ProactivityToggle:
 
 ---
 
-## 8. 已实现功能 (2026-07-23)
+## 8. 已实现功能 (2026-07-30)
 
 ### 桌面应用
-- **双窗口架构**: pywebview 桌面宠物 (220×200 置顶无框) + 沉浸全屏模式
+- **双窗口架构**: pywebview 桌面宠物 (280×220 置顶无框) + 沉浸全屏模式
 - **系统托盘**: 显示/切换/退出, 窗口位置记忆
 - **快捷键**: Ctrl+M 语音输入, ESC 缩回宠物, 输入文字直接打字
 
 ### 对话系统
 - **流式 SSE 聊天**: FastAPI + asyncio.Queue + ThreadPoolExecutor
-- **对话历史**: 最近40轮对话传 LLM, 6000 token 预算自动截断
+- **对话历史**: SQLite 持久化，相关性与近期性混合检索，按 token 预算自动截断
 - **7个工具**: open_app / search_web / get_system_info / take_screenshot / read_clipboard / write_clipboard / set_timer
+- **权限策略**: 截图、剪贴板读写必须前后端一次性确认；打开应用、搜索、提醒直接执行
 - **截图识别**: PIL 截屏 → Base64 → DeepSeek 多模态描述
 - **剪贴板**: PowerShell 读写, 无窗口执行
-- **定时提醒**: 内存提醒列表 + 前端轮询 + 通知弹出 + 提示音
+- **定时提醒**: SQLite 持久化 + 前端轮询 + 通知弹出 + 提示音
 
 ### 记忆系统
 - **短期记忆**: 内存队列, 6000 token 预算
@@ -583,9 +584,9 @@ class ProactivityToggle:
 - **自动记忆提取**: 每轮对话后 LLM 提取关键信息
 
 ### 语音
-- **唤醒词**: Web Speech API 持续识别 "Jarvis"/"贾维斯", 指数退避重试
-- **命令聆听**: 一键录音, 8秒超时, 自动识别
-- **TTS**: edge-tts zh-CN-YunxiNeural, 流式文字同步朗读
+- **唤醒词**: Sherpa-ONNX 本地持续识别 "Jarvis"/"贾维斯"；异常时回退 Web Speech
+- **命令聆听**: 本地 VAD 自动断句，12秒保护超时，流式返回临时文本
+- **TTS**: edge-tts zh-CN-XiaoxiaoNeural, 按句预取与顺序播报；仅唤醒词可打断
 
 ### UI/UX
 - **聊天历史**: 可滚动消息气泡 (用户右/Jarvis左), 流式消息实时更新

@@ -15,11 +15,24 @@ PORT = 8800
 
 
 def free_port(port: int = PORT, host: str = HOST):
-    """如果端口被占用, 杀掉占用进程 (Windows)."""
+    """如果端口被占用, 释放旧实例占用的端口。
+
+    正常启动时先用 socket 做一次毫秒级探测，避免每次都执行较慢的
+    ``netstat``。只有确认端口已被监听后才查询并结束旧进程。
+    """
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.settimeout(0.12)
+    try:
+        if probe.connect_ex((host, port)) != 0:
+            return
+    finally:
+        probe.close()
+
     try:
         result = subprocess.run(
             ["netstat", "-ano"],
-            capture_output=True, text=True, timeout=10
+            capture_output=True, text=True, timeout=3,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         for line in result.stdout.split("\n"):
             if f"{host}:{port}" in line and "LISTENING" in line:
@@ -28,9 +41,10 @@ def free_port(port: int = PORT, host: str = HOST):
                 print(f"  端口 {port} 被 PID {pid} 占用, 正在释放...")
                 subprocess.run(
                     ["taskkill", "/PID", pid, "/F"],
-                    capture_output=True, timeout=5
+                    capture_output=True, timeout=3,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
-                time.sleep(0.5)
+                time.sleep(0.15)
                 break
     except Exception:
         pass

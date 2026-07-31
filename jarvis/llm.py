@@ -73,99 +73,184 @@ class LLMClient:
 
 
     def chat_with_tools(self, system_prompt: str, messages: list[dict],
-                         tools: list[dict], model: str | None = None):
-        """
-        带工具调用的流式对话。先用快模型决定是否调用工具，
-        再用强模型生成流式最终回复。
-        """
-        decision_model = model or config.LIGHT_MODEL
-        streaming_model = config.CORE_MODEL
+                         tools: list[dict], model: str | None = None,
+                         cancel_event=None, request_id: str | None = None):
+        """Stream a direct answer or tool call in one initial model request.
 
-        api_messages = [{"role": "system", "content": system_prompt}]
-        api_messages += messages
+        Ordinary conversation now reaches the user on the first model round
+        trip. A second request is made only when a tool actually ran and the
+        model needs to explain its result.
+        """
+        import json
 
-        # First call: fast model decides whether to use tools
+        from jarvis.tools import (
+            create_tool_approval,
+            execute_tool,
+            tool_requires_approval,
+            wait_for_tool_approval,
+        )
+
+        selected_model = model or config.CORE_MODEL
+        api_messages = [{"role": "system", "content": system_prompt}, *messages]
+
+        def cancelled() -> bool:
+            return bool(cancel_event and cancel_event.is_set())
+
+        def close_stream(stream):
+            try:
+                stream.close()
+            except Exception:
+                pass
+
         response = self.client.chat.completions.create(
-            model=decision_model,
-            max_tokens=512,
+            model=selected_model,
+            max_tokens=1024,
             messages=api_messages,
             tools=tools,
             tool_choice="auto",
-            stream=False,
+            stream=True,
         )
 
-        choice = response.choices[0]
-        msg = choice.message
-
-        # If LLM wants to call a tool
-        if msg.tool_calls:
-            from jarvis.tools import execute_tool
-            import json
-
-            # Add assistant's tool call to messages
-            api_messages.append({
-                "role": "assistant",
-                "content": msg.content or "",
-                "tool_calls": [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.function.name,
-                            "arguments": tc.function.arguments,
-                        }
-                    }
-                    for tc in msg.tool_calls
-                ]
-            })
-
-            # Execute tools and add results
-            for tc in msg.tool_calls:
-                try:
-                    args = json.loads(tc.function.arguments)
-                except json.JSONDecodeError:
-                    args = {}
-                result = execute_tool(tc.function.name, args)
-
-                # Handle screenshot results with image data
-                if tc.function.name == "take_screenshot" and result.get("image_base64"):
-                    api_messages.append({
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": "这是刚才截取的屏幕截图。请详细描述你看到的内容，包括正在运行的程序、窗口标题、文字内容等。"},
-                            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{result['image_base64']}"}},
-                        ],
-                    })
-                else:
-                    api_messages.append({
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "content": json.dumps(result, ensure_ascii=False),
-                    })
-
-            # Second call: strong model generates streaming response
-            yield ("__status__", "generating")
-            final_response = self.client.chat.completions.create(
-                model=streaming_model,
-                max_tokens=1024,
-                messages=api_messages,
-                stream=True,
-            )
-
-            full_text = ""
-            for chunk in final_response:
+        full_text = ""
+        tool_call_parts: dict[int, dict] = {}
+        try:
+            for chunk in response:
+                if cancelled():
+                    close_stream(response)
+                    yield ("__cancelled__", full_text)
+                    return
+                if not chunk.choices:
+                    continue
                 delta = chunk.choices[0].delta
                 if delta.content:
                     full_text += delta.content
                     yield delta.content
+                for tool_delta in (getattr(delta, "tool_calls", None) or []):
+                    index = getattr(tool_delta, "index", 0) or 0
+                    part = tool_call_parts.setdefault(index, {
+                        "id": "",
+                        "name": "",
+                        "arguments": "",
+                    })
+                    if getattr(tool_delta, "id", None):
+                        part["id"] = tool_delta.id
+                    function = getattr(tool_delta, "function", None)
+                    if function:
+                        if getattr(function, "name", None):
+                            part["name"] += function.name
+                        if getattr(function, "arguments", None):
+                            part["arguments"] += function.arguments
+        finally:
+            close_stream(response)
+
+        if cancelled():
+            yield ("__cancelled__", full_text)
+            return
+
+        if not tool_call_parts:
             yield ("__done__", full_text)
-        else:
-            # No tool call — LLM responded directly
-            yield ("__status__", "generating")
-            content = msg.content or ""
-            api_messages.append({"role": "assistant", "content": content})
-            yield content
-            yield ("__done__", content)
+            return
+
+        tool_calls = []
+        for index in sorted(tool_call_parts):
+            part = tool_call_parts[index]
+            call_id = part["id"] or f"tool_{request_id or 'request'}_{index}"
+            tool_calls.append({
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": part["name"],
+                    "arguments": part["arguments"] or "{}",
+                },
+            })
+
+        api_messages.append({
+            "role": "assistant",
+            "content": full_text,
+            "tool_calls": tool_calls,
+        })
+
+        screenshot_messages = []
+        for tool_call in tool_calls:
+            if cancelled():
+                yield ("__cancelled__", full_text)
+                return
+            function = tool_call["function"]
+            try:
+                args = json.loads(function["arguments"])
+                if not isinstance(args, dict):
+                    args = {}
+            except json.JSONDecodeError:
+                args = {}
+
+            yield ("__status__", f"tool:{function['name']}")
+            approval_granted = False
+            if tool_requires_approval(function["name"]):
+                approval = create_tool_approval(
+                    function["name"], args, request_id or "unknown"
+                )
+                yield ("__approval__", approval)
+                approval_granted = wait_for_tool_approval(
+                    approval["approval_id"], cancel_event=cancel_event
+                )
+                if cancelled():
+                    yield ("__cancelled__", full_text)
+                    return
+                if not approval_granted:
+                    result = {"success": False, "message": "用户拒绝或确认已超时"}
+                else:
+                    result = execute_tool(
+                        function["name"], args, request_id=request_id,
+                        tool_call_id=tool_call["id"], approval_granted=True,
+                    )
+            else:
+                result = execute_tool(
+                    function["name"], args, request_id=request_id,
+                    tool_call_id=tool_call["id"], approval_granted=False,
+                )
+            image_base64 = result.get("image_base64") if isinstance(result, dict) else None
+            tool_result = dict(result) if isinstance(result, dict) else {"result": result}
+            tool_result.pop("image_base64", None)
+            api_messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call["id"],
+                "content": json.dumps(tool_result, ensure_ascii=False),
+            })
+            if image_base64:
+                screenshot_messages.append({
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "这是工具刚截取的屏幕。请结合工具结果回答用户。"},
+                        {"type": "image_url", "image_url": {
+                            "url": f"data:image/png;base64,{image_base64}"
+                        }},
+                    ],
+                })
+
+        api_messages.extend(screenshot_messages)
+        yield ("__status__", "generating")
+        final_response = self.client.chat.completions.create(
+            model=selected_model,
+            max_tokens=1024,
+            messages=api_messages,
+            stream=True,
+        )
+        final_text = ""
+        try:
+            for chunk in final_response:
+                if cancelled():
+                    close_stream(final_response)
+                    yield ("__cancelled__", final_text)
+                    return
+                if not chunk.choices:
+                    continue
+                content = chunk.choices[0].delta.content
+                if content:
+                    final_text += content
+                    yield content
+        finally:
+            close_stream(final_response)
+        yield ("__done__", final_text)
 
 
 # 懒初始化单例

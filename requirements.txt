@@ -11,3 +11,6 @@ pystray>=0.19
 Pillow>=10.0
 pynput>=1.7
 edge-tts>=7.0
+numpy>=1.24
+sherpa-onnx>=1.12.31,<1.13; python_version < "3.11"
+sherpa-onnx>=1.13.4,<1.14; python_version >= "3.11"

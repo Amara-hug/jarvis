@@ -4,12 +4,14 @@
 
 ## 功能
 
-- **双模式**：桌面宠物（220×200 置顶悬浮）+ 沉浸式全屏
-- **语音唤醒**：喊 "Jarvis" 或 "贾维斯" 唤醒，Web Speech API 持续监听
-- **流式对话**：SSE 流式传输，DeepSeek LLM + Function Calling
+- **双模式**：桌面宠物（280×220 置顶悬浮）+ 沉浸式全屏中控台
+- **本地语音唤醒与识别**：Sherpa-ONNX 在本机完成中英唤醒词、VAD 和流式中文识别；模型不可用时自动回退 Web Speech
+- **低延迟流式对话**：普通聊天单次主模型请求，SSE 流式传输，可取消且支持请求幂等
 - **7个内置工具**：打开应用、搜索网页、屏幕截图、剪贴板读写、定时提醒、系统信息
-- **记忆系统**：短期记忆（40轮上下文）+ 长期画像（SQLite，带衰减遗忘）
-- **语音合成**：edge-tts 中文神经语音，逐字同步朗读
+- **持久记忆**：会话、提醒、用户画像均由 SQLite 保存，支持相关旧对话检索与 token 预算
+- **流式语音合成**：edge-tts 中文神经语音按句预取、顺序播放；只有唤醒词可打断播报
+- **运行诊断**：滚动日志、延迟指标、依赖/数据库/语音环境自检
+- **自适应渲染**：根据性能自动调整 3D 核心、粒子和帧率，也可在 CONFIG 中手动选择
 - **通知队列**：最多5条并行显示，4种类型，滑入动画
 - **打字机动画**：35ms/字渐显，TTS 播放时加速
 - **双击宠物**：直接语音对话（跳过唤醒词）
@@ -20,13 +22,26 @@
 
 - Windows 10/11
 - Python 3.11+
-- 浏览器（用于语音识别）
+- WebView2（Windows 10/11 通常已内置；仅在本地语音不可用时使用其 Web Speech 能力）
 
 ### 安装
 
 ```bash
 pip install -r requirements.txt
+python scripts/setup_local_speech.py
 ```
+
+`setup_local_speech.py` 会下载约定版本的唤醒、中文流式识别和 VAD 模型到
+`models/speech/`。如果尚未安装 Python 包，可改用：
+
+```bash
+python scripts/setup_local_speech.py --install-package
+```
+
+请务必使用与 `python -m jarvis` 相同的 Python 解释器执行安装命令。本地模型
+加载失败时界面仍可使用 Web Speech，不会阻塞文字对话。
+Python 3.10 会安装最后一代兼容版本的 Sherpa-ONNX 1.12.x；Python 3.11+
+使用 1.13.x。
 
 ### 配置
 
@@ -34,10 +49,9 @@ pip install -r requirements.txt
 
 ```env
 DEEPSEEK_API_KEY=你的DeepSeek_API密钥
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-chat
-JARVIS_PORT=8004
-JARVIS_HOST=127.0.0.1
+JARVIS_USER_NAME=主人
+JARVIS_TTS_VOICE=zh-CN-XiaoxiaoNeural
+JARVIS_TTS_RATE=+3%
 ```
 
 ### 运行
@@ -73,16 +87,18 @@ python -m jarvis
 │   ├── persona.py         # 人格系统 (情绪检测 + 记忆提取)
 │   ├── desktop.py         # pywebview 双窗口管理 + 系统托盘
 │   ├── config.py          # 配置管理 + 运行时配置
-│   ├── tts.py             # edge-tts 语音合成
+│   ├── tts.py             # edge-tts 分句语音合成与缓存
+│   ├── diagnostics.py     # 日志、指标与运行环境自检
 │   ├── memory/
-│   │   ├── short_term.py  # 短期记忆 (内存队列)
-│   │   ├── long_term.py   # 长期记忆 (SQLite + 衰减)
+│   │   ├── short_term.py  # 兼容层
+│   │   ├── long_term.py   # 会话/提醒/画像/幂等记录 (SQLite)
 │   │   └── decay.py       # 衰减权重计算
 │   └── web/
 │       ├── pet.html       # 桌面宠物 (Canvas 粒子 + 唤醒词 + 通知)
 │       └── immersive.html # 沉浸模式 (聊天气泡 + 打字机 + 粒子)
 ├── run.bat                # 一键启动
 ├── DESIGN.md              # 设计文档
+├── tests/                 # 单元测试与前端语法检查
 └── requirements.txt
 ```
 
@@ -93,11 +109,20 @@ python -m jarvis
 | LLM | DeepSeek (OpenAI 兼容 API) |
 | 后端 | FastAPI + SSE |
 | 桌面框架 | pywebview 6.x |
-| 语音识别 | Web Speech API |
-| 语音合成 | edge-tts (zh-CN-YunxiNeural) |
-| 前端渲染 | Canvas 2D API |
+| 语音识别 | Sherpa-ONNX 本地 KWS + Silero VAD + 流式 Zipformer CTC；Web Speech 降级 |
+| 语音合成 | edge-tts (默认 zh-CN-XiaoxiaoNeural) |
+| 前端渲染 | Canvas 伪 3D 投影 + 自适应质量 |
 | 截图 | PIL ImageGrab |
 | 记忆存储 | SQLite |
+
+## 验证
+
+```bash
+python -m unittest discover -s tests -v
+node tests/check_frontend.js
+```
+
+运行日志写入项目根目录的 `jarvis.log`（自动轮转）。沉浸界面右上角 `CONFIG` 可查看自检结果。
 
 ## 许可证
 

@@ -2,8 +2,13 @@
 
 import json
 import os
+import threading
 from pathlib import Path
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ModuleNotFoundError:  # Keep diagnostics/UI available if optional setup is incomplete.
+    def load_dotenv(*args, **kwargs):
+        return False
 
 PROJECT_ROOT = Path(__file__).parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
@@ -23,6 +28,10 @@ class Config:
     # TTS — Edge neural voice
     TTS_VOICE: str = os.getenv("JARVIS_TTS_VOICE", "zh-CN-XiaoxiaoNeural")
     TTS_RATE: str = os.getenv("JARVIS_TTS_RATE", "+3%")
+    TTS_TIMEOUT_SECONDS: float = float(os.getenv("JARVIS_TTS_TIMEOUT_SECONDS", "45"))
+    TTS_RETRIES: int = int(os.getenv("JARVIS_TTS_RETRIES", "1"))
+    TTS_CACHE_SIZE: int = int(os.getenv("JARVIS_TTS_CACHE_SIZE", "24"))
+    TTS_MAX_CONCURRENCY: int = int(os.getenv("JARVIS_TTS_MAX_CONCURRENCY", "2"))
 
     # Memory
     CHROMA_PATH: str = str(PROJECT_ROOT / "chroma_data")
@@ -58,6 +67,7 @@ RUNTIME_CONFIG_PATH = PROJECT_ROOT / "jarvis_config.json"
 class RuntimeConfig:
     _data: dict = {}
     _loaded: bool = False
+    _lock = threading.RLock()
 
     @classmethod
     def _ensure_loaded(cls):
@@ -72,22 +82,26 @@ class RuntimeConfig:
 
     @classmethod
     def get(cls, key: str, default=None):
-        cls._ensure_loaded()
-        return cls._data.get(key, default)
+        with cls._lock:
+            cls._ensure_loaded()
+            return cls._data.get(key, default)
 
     @classmethod
     def set(cls, key: str, value):
-        cls._ensure_loaded()
-        cls._data[key] = value
-        cls._save()
+        with cls._lock:
+            cls._ensure_loaded()
+            cls._data[key] = value
+            cls._save()
 
     @classmethod
     def _save(cls):
         try:
             RUNTIME_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-            RUNTIME_CONFIG_PATH.write_text(
+            temp_path = RUNTIME_CONFIG_PATH.with_suffix(".json.tmp")
+            temp_path.write_text(
                 json.dumps(cls._data, indent=2, ensure_ascii=False),
                 encoding="utf-8",
             )
+            temp_path.replace(RUNTIME_CONFIG_PATH)
         except Exception:
             pass

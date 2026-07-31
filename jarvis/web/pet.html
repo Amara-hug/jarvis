@@ -197,12 +197,66 @@
     -webkit-app-region: no-drag;
   }
   .pet-input-bar input:focus { border-color: var(--cyan); box-shadow: 0 0 7px var(--cyan-dim); }
+
+  /* ── MK IV compact interface ─────────────── */
+  :root { --cyan:#71ecff; --cyan-hot:#c2f9ff; --violet:#9182ff; --bg:#02070e; --success:#55ffc1; }
+  body {
+    background:
+      radial-gradient(circle at 50% 48%, rgba(8,79,108,.28), transparent 38%),
+      linear-gradient(145deg,#020913,#01040a);
+  }
+  body::before {
+    content:''; position:fixed; inset:0; z-index:2; pointer-events:none;
+    background:
+      linear-gradient(rgba(70,220,255,.025) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(70,220,255,.025) 1px,transparent 1px);
+    background-size:28px 28px;
+    mask-image:radial-gradient(circle at center,#000 15%,transparent 82%);
+  }
+  .pet-frame { position:fixed; inset:7px; z-index:8; pointer-events:none; border:1px solid rgba(91,228,255,.21); clip-path:polygon(0 12px,12px 0,calc(100% - 12px) 0,100% 12px,100% calc(100% - 12px),calc(100% - 12px) 100%,12px 100%,0 calc(100% - 12px)); box-shadow:inset 0 0 30px rgba(0,212,255,.025); }
+  .pet-frame::before,.pet-frame::after { content:''; position:absolute; height:1px; width:42px; top:-1px; background:linear-gradient(90deg,var(--cyan),transparent); box-shadow:0 0 8px rgba(0,212,255,.25); }
+  .pet-frame::before{left:16px}.pet-frame::after{right:16px;transform:rotate(180deg)}
+  .pet-brand { position:fixed; z-index:11; top:16px; left:18px; display:flex; flex-direction:column; pointer-events:none; }
+  .pet-brand strong { color:var(--cyan-hot); font:500 10px/1.1 'Segoe UI',sans-serif; letter-spacing:3px; text-shadow:0 0 10px rgba(0,212,255,.25); }
+  .pet-brand small { margin-top:3px; color:var(--cyan); font:6px/1 Consolas,monospace; letter-spacing:1.4px; opacity:.34; }
+  .pet-state-readout { position:fixed; z-index:11; bottom:17px; left:18px; display:flex; align-items:center; gap:7px; pointer-events:none; }
+  .pet-state-readout i { width:3px;height:3px;border-radius:50%;background:var(--success);box-shadow:0 0 7px var(--success); }
+  .pet-state-readout span { font:7px/1 Consolas,monospace; letter-spacing:1.5px; opacity:.76; color:var(--cyan-hot); }
+  .pet-reticle { position:fixed; z-index:4; left:50%;top:50%;width:118px;height:118px;transform:translate(-50%,-50%);border:1px solid rgba(87,226,255,.08);border-radius:50%;pointer-events:none; }
+  .pet-reticle::before,.pet-reticle::after{content:'';position:absolute;border-radius:50%;inset:11px;border:1px dashed rgba(100,230,255,.1);animation:petOrbit 18s linear infinite}.pet-reticle::after{inset:28px;border-color:rgba(145,130,255,.12);animation-direction:reverse;animation-duration:12s}
+  .pet-reticle i { position:absolute;left:50%;top:-8px;width:1px;height:16px;background:linear-gradient(var(--cyan),transparent);opacity:.3; }.pet-reticle i:nth-child(2){top:auto;bottom:-8px;transform:rotate(180deg)}
+  @keyframes petOrbit{to{transform:rotate(360deg)}}
+  .pet-hud-time { top:16px;left:auto;right:26px;font:8px/1 Consolas,monospace;letter-spacing:1.5px;opacity:.68; }
+  .status-dot { top:18px;right:17px;width:4px;height:4px; }
+  .pet-buttons { bottom:11px;right:13px;gap:5px;opacity:.32; }
+  body:hover .pet-buttons{opacity:1}
+  .pet-btn { width:24px;height:24px;border-radius:2px;background:rgba(4,20,33,.82);clip-path:polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px); }
+  .pet-text-overlay { bottom:41px; max-width:225px; padding:6px 9px; color:rgba(199,248,255,.9); background:rgba(3,16,27,.72); border-left:1px solid rgba(102,235,255,.45); font-size:9px; text-align:left; text-shadow:none; clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px); }
+  .pet-input-bar{bottom:44px}.pet-input-bar input{width:225px;border-radius:2px;padding:7px 10px;background:rgba(3,17,29,.96);clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px)}
+  .pet-notif-stack{top:43px}.pet-notif-item{max-width:220px;border-radius:2px;background:rgba(3,17,29,.94)}
+  .pet-context-menu{border-radius:2px;background:rgba(3,15,27,.96);clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px)}
+  body[data-state="listening"] .pet-reticle{border-color:rgba(231,92,110,.2)}
+  body[data-state="thinking"] .pet-reticle::after{border-color:rgba(145,130,255,.38);animation-duration:2s}
+  body[data-state="speaking"] .pet-reticle{border-color:rgba(113,236,255,.2)}
+  @media (prefers-reduced-motion:reduce){.pet-reticle::before,.pet-reticle::after{animation:none}}
+  .pet-approval { position:fixed; z-index:60; inset:8px; display:flex; flex-direction:column; justify-content:center; padding:18px; background:rgba(2,10,18,.97); border:1px solid rgba(255,190,76,.42); color:var(--cyan); opacity:0; pointer-events:none; transition:opacity .16s ease; clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px); }
+  .pet-approval.visible { opacity:1; pointer-events:auto; }
+  .pet-approval small { color:#ffc56a; font:7px Consolas,monospace; letter-spacing:1.5px; }
+  .pet-approval strong { margin:8px 0 5px; color:var(--cyan-hot); font:500 12px 'Segoe UI','Microsoft YaHei',sans-serif; }
+  .pet-approval p { margin:0; min-height:32px; font:9px/1.5 'Segoe UI','Microsoft YaHei',sans-serif; opacity:.72; word-break:break-word; }
+  .pet-approval-actions { display:flex; gap:7px; justify-content:flex-end; margin-top:11px; }
+  .pet-approval-actions button { padding:5px 9px; color:var(--cyan); border:1px solid rgba(91,226,255,.24); background:rgba(10,45,62,.48); font:7px Consolas,monospace; cursor:pointer; }
+  .pet-approval-actions .approve { color:#041018; background:var(--cyan); border-color:var(--cyan); }
 </style>
 </head>
 <body>
 
 <canvas id="petCore"></canvas>
 <div class="wake-flash" id="wakeFlash"></div>
+<div class="pet-frame"></div>
+<div class="pet-brand"><strong>J.A.R.V.I.S.</strong><small>NEURAL COMPANION // MK IV</small></div>
+<div class="pet-reticle" aria-hidden="true"><i></i><i></i></div>
+<div class="pet-state-readout"><i></i><span id="petStateLabel">STANDBY</span></div>
 
 <div class="pet-hud-time" id="petTime">00:00</div>
 <div class="status-dot" id="petStatusDot" title="就绪"></div>
@@ -235,6 +289,12 @@
   <div class="menu-item" onclick="exitApp()">退出 Jarvis</div>
 </div>
 
+<div class="pet-approval" id="petApproval">
+  <small>SENSITIVE TOOL</small><strong id="petApprovalTitle">需要确认</strong><p id="petApprovalDetail"></p>
+  <div class="pet-approval-actions"><button onclick="decideToolApproval(false)">拒绝</button><button class="approve" onclick="decideToolApproval(true)">允许一次</button></div>
+</div>
+
+<script src="/static/speech-client.js"></script>
 <script>
 // ============================================================
 // J.A.R.V.I.S. Pet Engine
@@ -248,9 +308,14 @@ let W, H, cx, cy;
 const STATE = { IDLE: 'idle', WAKING: 'waking', LISTENING: 'listening', THINKING: 'thinking', SPEAKING: 'speaking' };
 let currentState = STATE.IDLE;
 let t = 0;
+let petRenderQuality = 'auto';
+let petEffectiveRenderQuality = 'high';
+let petAnimationsEnabled = true;
+let petLastRenderAt = 0;
+let petRenderSamples = [];
 
 // ── Particles ──────────────────────────────
-const MAX_PARTICLES = 100;
+const MAX_PARTICLES = 72;
 let particles = [];
 
 function spawnParticle(bright) {
@@ -272,7 +337,8 @@ function spawnParticle(bright) {
 
 function initParticles() {
   particles = [];
-  for (let i = 0; i < MAX_PARTICLES; i++) {
+  const count = petEffectiveRenderQuality === 'low' ? 30 : petEffectiveRenderQuality === 'balanced' ? 50 : MAX_PARTICLES;
+  for (let i = 0; i < count; i++) {
     const p = spawnParticle(false);
     p.life = Math.random();
     particles.push(p);
@@ -464,30 +530,37 @@ function drawParticles() {
 // ── State Management ───────────────────────
 function setState(newState) {
   currentState = newState;
+  document.body.dataset.state = newState;
   const dot = document.getElementById('petStatusDot');
   const flash = document.getElementById('wakeFlash');
+  const stateLabel = document.getElementById('petStateLabel');
 
   dot.className = 'status-dot';
 
   switch (newState) {
     case STATE.IDLE:
+      stateLabel.textContent = 'STANDBY';
       dot.title = '就绪 - 说 "Jarvis" 唤醒我';
       break;
     case STATE.WAKING:
+      stateLabel.textContent = 'INITIALIZING';
       dot.classList.add('waking');
       flash.classList.add('active');
       setTimeout(() => flash.classList.remove('active'), 400);
       dot.title = '正在唤醒...';
       break;
     case STATE.LISTENING:
+      stateLabel.textContent = 'LISTENING';
       dot.classList.add('listening');
       dot.title = '正在聆听...';
       break;
     case STATE.THINKING:
+      stateLabel.textContent = 'PROCESSING';
       dot.classList.add('thinking');
       dot.title = '思考中...';
       break;
     case STATE.SPEAKING:
+      stateLabel.textContent = 'RESPONDING';
       dot.classList.add('speaking');
       dot.title = '回复中...';
       break;
@@ -514,7 +587,11 @@ function playChime() {
 
 // ── Wake Word Detection ────────────────────
 let wakeWordRecognition = null;
+let wakeWordRecognitionSession = 0;
+let wakeWordRestartTimeout = null;
+let wakeWordCooldownTimeout = null;
 let wakeWordCooldown = false;
+let localSpeechMode = null;
 
 // ── Wake Word Backoff ────────────────────────
 let wakeWordRetryCount = 0;
@@ -549,7 +626,34 @@ async function checkServerHealth() {
   }
 }
 
-function startWakeWordListening() {
+async function startWakeWordListening() {
+  if (wakeWordCooldown ||
+      (currentState !== STATE.IDLE && currentState !== STATE.SPEAKING)) return;
+  clearTimeout(wakeWordRestartTimeout);
+  wakeWordRestartTimeout = null;
+  const sessionId = ++wakeWordRecognitionSession;
+
+  localSpeechMode = 'wake';
+  const localStarted = await window.jarvisLocalSpeech.start('wake', {
+    onWake: () => {
+      if (sessionId === wakeWordRecognitionSession) onWakeWordDetected();
+    },
+    onError: error => console.warn('Local wake-word error:', error),
+    onEnd: () => {
+      if (sessionId !== wakeWordRecognitionSession) return;
+      localSpeechMode = null;
+      if ((currentState === STATE.IDLE || currentState === STATE.SPEAKING) &&
+          !wakeWordCooldown) scheduleWakeWordListening(350);
+    },
+  });
+  if (sessionId !== wakeWordRecognitionSession) {
+    if (localStarted && localSpeechMode === 'wake') window.jarvisLocalSpeech.stop();
+    return;
+  }
+  if (localStarted) return;
+  localSpeechMode = null;
+  window.jarvisLocalSpeech.stop(true);
+
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
     document.getElementById('petStatusDot').classList.add('error');
@@ -569,6 +673,7 @@ function startWakeWordListening() {
   rec.maxAlternatives = 3;
 
   rec.onresult = (event) => {
+    if (sessionId !== wakeWordRecognitionSession) return;
     if (wakeWordCooldown || (currentState !== STATE.IDLE && currentState !== STATE.SPEAKING)) return;
 
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -584,24 +689,36 @@ function startWakeWordListening() {
   };
 
   rec.onend = () => {
+    if (sessionId !== wakeWordRecognitionSession) return;
     wakeWordRecognition = null;
-    if (currentState === STATE.IDLE && !wakeWordCooldown) {
-      setTimeout(startWakeWordListening, 300);
+    if ((currentState === STATE.IDLE || currentState === STATE.SPEAKING) && !wakeWordCooldown) {
+      scheduleWakeWordListening(300);
     }
   };
 
   rec.onerror = (event) => {
+    if (sessionId !== wakeWordRecognitionSession) return;
     wakeWordRecognition = null;
     const err = event.error;
 
     if (err === 'not-allowed') {
       document.getElementById('petStatusDot').classList.add('error');
       document.getElementById('petStatusDot').title = '麦克风被拒绝';
-      setTimeout(startWakeWordListening, 60000);
+      scheduleWakeWordListening(60000);
       return;
     }
 
-    if (currentState === STATE.IDLE && !wakeWordCooldown) {
+    if (wakeWordRetryCount === 0) {
+      if (err === 'network') {
+        showPetNotification('唤醒词服务网络不可用，可按 Ctrl+M 直接对话', 6000);
+      } else if (err === 'audio-capture') {
+        showPetNotification('没有检测到可用的麦克风', 5000);
+      } else if (err === 'service-not-allowed') {
+        showPetNotification('系统策略已禁用语音识别服务', 6500);
+      }
+    }
+
+    if ((currentState === STATE.IDLE || currentState === STATE.SPEAKING) && !wakeWordCooldown) {
       wakeWordRetryCount++;
       let delay;
       switch (err) {
@@ -619,7 +736,7 @@ function startWakeWordListening() {
           delay = getBackoffDelay();
       }
       console.log(`Wake word error: ${err}, retry in ${Math.round(delay)}ms (count: ${wakeWordRetryCount})`);
-      setTimeout(startWakeWordListening, delay);
+      scheduleWakeWordListening(delay);
     }
   };
 
@@ -627,153 +744,781 @@ function startWakeWordListening() {
     rec.start();
     wakeWordRecognition = rec;
   } catch (e) {
-    setTimeout(startWakeWordListening, 2000);
+    if (sessionId === wakeWordRecognitionSession) {
+      wakeWordRecognition = null;
+      scheduleWakeWordListening(2000);
+    }
   }
 }
 
+function scheduleWakeWordListening(delay) {
+  clearTimeout(wakeWordRestartTimeout);
+  wakeWordRestartTimeout = setTimeout(() => {
+    wakeWordRestartTimeout = null;
+    startWakeWordListening();
+  }, delay);
+}
+
 function stopWakeWordListening() {
+  clearTimeout(wakeWordRestartTimeout);
+  wakeWordRestartTimeout = null;
   wakeWordCooldown = true;
+  wakeWordRecognitionSession++;
+  if (localSpeechMode === 'wake') {
+    window.jarvisLocalSpeech.stop();
+    localSpeechMode = null;
+  }
   if (wakeWordRecognition) {
     try { wakeWordRecognition.abort(); } catch (e) {}
     wakeWordRecognition = null;
   }
 }
 
-function releaseCooldown() {
-  setTimeout(() => { wakeWordCooldown = false; }, 2000);
+function releaseCooldown(delay = 2000) {
+  clearTimeout(wakeWordCooldownTimeout);
+  wakeWordCooldownTimeout = setTimeout(() => {
+    wakeWordCooldownTimeout = null;
+    wakeWordCooldown = false;
+    startWakeWordListening();
+  }, delay);
 }
 
 // ── Wake Word Handler ──────────────────────
+let commandStartTimeout = null;
+
+function queueCommandListening(delay) {
+  clearTimeout(commandStartTimeout);
+  commandStartTimeout = setTimeout(() => {
+    commandStartTimeout = null;
+    if (currentState !== STATE.WAKING && currentState !== STATE.LISTENING) return;
+    setState(STATE.LISTENING);
+    startCommandListening();
+  }, delay);
+}
+
 function onWakeWordDetected() {
   resetWakeWordBackoff();
 
   if (currentState === STATE.SPEAKING) {
-    ttsAudio.pause();
-    ttsAudio.src = '';
+    cancelActiveChat();
+    stopAssistantSpeech();
   }
 
   stopWakeWordListening();
   setState(STATE.WAKING);
   playChime();
+  // Wait until the wake recognizer and chime release the microphone. Starting
+  // a second recognizer on the next frame leaves WebView2 stuck in listening.
+  queueCommandListening(420);
+}
 
-  setTimeout(() => {
-    setState(STATE.LISTENING);
-    startCommandListening();
-  }, 800);
+let lastMicHotkeyAt = 0;
+function activateMicFromHotkey() {
+  const now = performance.now();
+  if (now - lastMicHotkeyAt < 1200) return;
+  lastMicHotkeyAt = now;
+
+  if (currentState === STATE.THINKING) {
+    cancelActiveChat();
+    setState(STATE.IDLE);
+  }
+  if (currentState === STATE.LISTENING) {
+    clearTimeout(commandStartTimeout);
+    commandStartTimeout = null;
+    if (commandRecognition) {
+      try { commandRecognition.abort(); } catch (e) {}
+      commandRecognition = null;
+    }
+    if (localSpeechMode === 'command') {
+      window.jarvisLocalSpeech.stop();
+      localSpeechMode = null;
+    }
+    returnToIdle();
+    return;
+  }
+  if (currentState === STATE.SPEAKING) {
+    cancelActiveChat();
+    stopAssistantSpeech();
+  }
+
+  resetWakeWordBackoff();
+  stopWakeWordListening();
+  setState(STATE.LISTENING);
+  queueCommandListening(240);
 }
 
 // ── Command Listening ──────────────────────
 let commandRecognition = null;
+let commandRecognitionSession = 0;
+let commandRecognitionTimeout = null;
+let commandInterimTimeout = null;
+let petMicrophoneReady = false;
+const COMMAND_RECOGNITION_TIMEOUT_MS = 12000;
 
-function startCommandListening() {
+function clearCommandRecognitionTimers() {
+  clearTimeout(commandRecognitionTimeout);
+  clearTimeout(commandInterimTimeout);
+  commandRecognitionTimeout = null;
+  commandInterimTimeout = null;
+}
+
+async function ensurePetMicrophoneAccess() {
+  if (petMicrophoneReady || !navigator.mediaDevices?.getUserMedia) return true;
+  let stream = null;
+  try {
+    stream = await new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        settled = true;
+        reject(new Error('microphone-timeout'));
+      }, 5000);
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(value => {
+        if (settled) {
+          value.getTracks().forEach(track => track.stop());
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      }).catch(error => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+    petMicrophoneReady = true;
+    return true;
+  } catch (error) {
+    const name = error?.name || error?.message || '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      showPetNotification('麦克风权限被拒绝，请在系统设置中允许 Jarvis 使用麦克风', 7000);
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      showPetNotification('没有检测到可用的麦克风', 5000);
+    } else {
+      showPetNotification('无法连接麦克风，请检查系统输入设备', 5000);
+    }
+    return false;
+  } finally {
+    if (stream) stream.getTracks().forEach(track => track.stop());
+  }
+}
+
+function finishCommandRecognition(sessionId, text = '', notifyIfEmpty = false) {
+  if (sessionId !== commandRecognitionSession) return false;
+  commandRecognitionSession++;
+  clearCommandRecognitionTimers();
+
+  const activeRecognition = commandRecognition;
+  commandRecognition = null;
+  try { activeRecognition && activeRecognition.abort(); } catch (e) {}
+  if (localSpeechMode === 'command') {
+    window.jarvisLocalSpeech.stop();
+    localSpeechMode = null;
+  }
+
+  const cleanText = text.replace(/\s+/g, ' ').trim();
+  if (cleanText) {
+    if (/(打开|展开|放大|全屏|切换)/.test(cleanText)) {
+      expandToImmersive();
+    } else {
+      processUserInput(cleanText);
+    }
+    return true;
+  }
+
+  if (notifyIfEmpty) {
+    showPetNotification('没有听清，请靠近麦克风再试一次', 3500);
+    showPetText('没有听清，请再试一次');
+  }
+  returnToIdle();
+  return false;
+}
+
+function showPetVoiceError(error) {
+  let message = '语音识别错误: ' + error;
+  let duration = 4500;
+  if (error === 'not-allowed') {
+    message = '麦克风权限被拒绝，请在系统设置中允许 Jarvis 使用麦克风';
+    duration = 7000;
+  } else if (error === 'audio-capture') {
+    message = '没有检测到可用的麦克风';
+  } else if (error === 'network') {
+    message = '语音识别服务连接失败，请检查网络；也可以直接打字';
+    duration = 6500;
+  } else if (error === 'service-not-allowed') {
+    message = '系统策略已禁用语音识别服务';
+    duration = 6500;
+  } else if (error === 'no-speech') {
+    message = '没有听到清晰语音，请再试一次';
+  }
+  showPetNotification(message, duration);
+  showPetText(message);
+}
+
+async function startCommandListening() {
+  const sessionId = ++commandRecognitionSession;
+  let localText = '';
+  let localReady = false;
+  localSpeechMode = 'command';
+  const localStarted = await window.jarvisLocalSpeech.start('command', {
+    onPartial: text => {
+      if (sessionId !== commandRecognitionSession) return;
+      localText = text.trim();
+      if (localText) showPetText('识别到：' + localText);
+    },
+    onFinal: text => {
+      if (sessionId !== commandRecognitionSession) return;
+      localText = text.trim() || localText;
+      finishCommandRecognition(sessionId, localText, !localText);
+    },
+    onError: error => {
+      console.warn('Local command recognition error:', error);
+      if (localReady && sessionId === commandRecognitionSession) {
+        const committed = finishCommandRecognition(sessionId, localText, false);
+        if (!committed) showPetVoiceError('local-engine');
+      }
+    },
+    onEnd: () => {
+      if (localReady && sessionId === commandRecognitionSession) {
+        finishCommandRecognition(sessionId, localText, !localText);
+      }
+    },
+  });
+  if (sessionId !== commandRecognitionSession || currentState !== STATE.LISTENING) {
+    if (localStarted && localSpeechMode === 'command') window.jarvisLocalSpeech.stop();
+    return;
+  }
+  if (localStarted) {
+    localReady = true;
+    commandRecognitionTimeout = setTimeout(() => {
+      if (sessionId === commandRecognitionSession) {
+        finishCommandRecognition(sessionId, localText, !localText);
+      }
+    }, COMMAND_RECOGNITION_TIMEOUT_MS);
+    return;
+  }
+  localSpeechMode = null;
+  window.jarvisLocalSpeech.stop(true);
+
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) { returnToIdle(); return; }
+  if (!SpeechRecognition) {
+    showPetNotification('当前 WebView 不支持语音识别，请直接打字', 5000);
+    returnToIdle();
+    return;
+  }
+
+  if (!await ensurePetMicrophoneAccess()) {
+    if (sessionId === commandRecognitionSession) {
+      commandRecognitionSession++;
+      returnToIdle();
+    }
+    return;
+  }
+  if (sessionId !== commandRecognitionSession || currentState !== STATE.LISTENING) return;
+
+  // The wake-word recognizer is asynchronous to abort; leave a final short
+  // release window after the permission probe before opening command capture.
+  await new Promise(resolve => setTimeout(resolve, 80));
+  if (sessionId !== commandRecognitionSession || currentState !== STATE.LISTENING) return;
 
   const rec = new SpeechRecognition();
+  commandRecognition = rec;
+  let capturedText = '';
   rec.continuous = false;
-  rec.interimResults = false;
+  rec.interimResults = true;
   rec.lang = 'zh-CN';
   rec.maxAlternatives = 1;
 
   rec.onresult = (event) => {
-    const text = event.results[0][0].transcript.trim();
-    commandRecognition = null;
-    if (text) {
-      if (/(打开|展开|放大|全屏|切换)/.test(text)) {
-        expandToImmersive();
-        return;
-      }
-      processUserInput(text);
+    if (sessionId !== commandRecognitionSession) return;
+    let fullText = '';
+    let hasFinalResult = false;
+    for (let i = 0; i < event.results.length; i++) {
+      const result = event.results[i];
+      fullText += result[0]?.transcript || '';
+      if (result.isFinal) hasFinalResult = true;
+    }
+    capturedText = fullText.trim();
+    if (!capturedText) return;
+
+    showPetText('识别到：' + capturedText);
+    clearTimeout(commandInterimTimeout);
+    if (hasFinalResult) {
+      finishCommandRecognition(sessionId, capturedText);
     } else {
-      returnToIdle();
+      commandInterimTimeout = setTimeout(() => {
+        try { rec.stop(); } catch (e) {
+          finishCommandRecognition(sessionId, capturedText);
+        }
+      }, 1100);
     }
   };
 
-  rec.onerror = () => {
-    commandRecognition = null;
-    returnToIdle();
+  rec.onspeechend = () => {
+    if (sessionId !== commandRecognitionSession) return;
+    try { rec.stop(); } catch (e) {
+      finishCommandRecognition(sessionId, capturedText, !capturedText);
+    }
+  };
+
+  rec.onnomatch = () => finishCommandRecognition(sessionId, capturedText, true);
+
+  rec.onerror = (event) => {
+    if (sessionId !== commandRecognitionSession) return;
+    const error = event.error || 'unknown';
+    const committed = finishCommandRecognition(sessionId, capturedText, false);
+    if (!committed && error !== 'aborted') {
+      showPetVoiceError(error);
+    }
   };
 
   rec.onend = () => {
-    commandRecognition = null;
-    if (currentState === STATE.LISTENING) {
-      returnToIdle();
-    }
+    if (sessionId !== commandRecognitionSession) return;
+    finishCommandRecognition(sessionId, capturedText, !capturedText);
   };
+
+  commandRecognitionTimeout = setTimeout(() => {
+    if (sessionId !== commandRecognitionSession) return;
+    finishCommandRecognition(sessionId, capturedText, !capturedText);
+  }, COMMAND_RECOGNITION_TIMEOUT_MS);
 
   try {
     rec.start();
-    commandRecognition = rec;
-  } catch (e) {
-    returnToIdle();
+  } catch (error) {
+    console.error('Command recognition start error:', error);
+    finishCommandRecognition(sessionId);
+    showPetNotification('麦克风启动失败，请稍后重试', 4500);
   }
-
-  setTimeout(() => {
-    if (commandRecognition) {
-      try { commandRecognition.abort(); } catch (e) {}
-      commandRecognition = null;
-      if (currentState === STATE.LISTENING) returnToIdle();
-    }
-  }, 8000);
 }
 
 function returnToIdle() {
+  clearTimeout(commandStartTimeout);
+  commandStartTimeout = null;
   setState(STATE.IDLE);
-  releaseCooldown();
-  setTimeout(startWakeWordListening, 500);
+  releaseCooldown(500);
 }
 
 // ── TTS ─────────────────────────────────────
 let voiceEnabled = true;
 const ttsAudio = new Audio();
+let ttsObjectUrl = null;
+const ttsRequestControllers = new Set();
+let activeSpeechQueue = null;
+let settleActiveTtsPlayback = null;
+let speechPlaybackSession = 0;
+let preferLocalTts = true;
+let localTtsVoicesPromise = null;
 
-async function speakText(text, onEnd) {
-  if (!voiceEnabled || !text) { if (onEnd) onEnd(); return; }
+function supportsLocalTts() {
+  return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+}
 
-  let clean = text
+function loadLocalTtsVoices() {
+  if (!supportsLocalTts()) return Promise.resolve([]);
+  const voices = speechSynthesis.getVoices();
+  if (voices.length) return Promise.resolve(voices);
+  if (localTtsVoicesPromise) return localTtsVoicesPromise;
+  localTtsVoicesPromise = new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      speechSynthesis.removeEventListener?.('voiceschanged', finish);
+      resolve(speechSynthesis.getVoices());
+    };
+    speechSynthesis.addEventListener?.('voiceschanged', finish);
+    speechSynthesis.onvoiceschanged = finish;
+    setTimeout(finish, 1200);
+  });
+  return localTtsVoicesPromise;
+}
+
+function pickLocalTtsVoice(voices) {
+  const list = voices || [];
+  const chinese = list.filter(voice => /^zh[-_]/i.test(voice.lang || ''));
+  return chinese.find(voice => voice.localService) ||
+    chinese[0] ||
+    list.find(voice => voice.localService) ||
+    list[0] ||
+    null;
+}
+
+if (supportsLocalTts()) {
+  speechSynthesis.getVoices();
+  loadLocalTtsVoices();
+}
+
+function cleanupTtsAudio() {
+  ttsAudio.onended = null;
+  ttsAudio.onerror = null;
+  try { ttsAudio.pause(); } catch (e) {}
+  ttsAudio.removeAttribute('src');
+  if (ttsObjectUrl) {
+    URL.revokeObjectURL(ttsObjectUrl);
+    ttsObjectUrl = null;
+  }
+}
+
+function stopAssistantSpeech() {
+  speechPlaybackSession++;
+  activeSpeechQueue = null;
+  if (settleActiveTtsPlayback) {
+    const settle = settleActiveTtsPlayback;
+    settleActiveTtsPlayback = null;
+    settle();
+  }
+  for (const controller of ttsRequestControllers) {
+    try { controller.abort(); } catch (e) {}
+  }
+  ttsRequestControllers.clear();
+  cleanupTtsAudio();
+  // Cancel any legacy system utterance left by an older loaded frontend.
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+function finishAssistantSpeech(sessionId, onEnd) {
+  if (sessionId !== speechPlaybackSession) return;
+  speechPlaybackSession++;
+  activeSpeechQueue = null;
+  for (const controller of ttsRequestControllers) {
+    try { controller.abort(); } catch (e) {}
+  }
+  ttsRequestControllers.clear();
+  cleanupTtsAudio();
+  stopWakeWordListening();
+  if (onEnd) onEnd();
+}
+
+function cleanSpeechSegment(text) {
+  return (text || '')
     .replace(/[*_~`#>#]/g, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
     .replace(/\n{2,}/g, '。')
     .replace(/\n/g, '，')
     .trim();
+}
 
-  if (!clean) { if (onEnd) onEnd(); return; }
+async function prepareSpeechSegment(text, sessionId, allowLocalFallback = true) {
+  if (allowLocalFallback && preferLocalTts && supportsLocalTts()) {
+    return { kind: 'local', text };
+  }
+
+  const controller = new AbortController();
+  ttsRequestControllers.add(controller);
+  const timeoutMs = Math.min(65000, Math.max(32000, 26000 + text.length * 120));
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const resp = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: clean }),
+      body: JSON.stringify({ message: text }),
+      signal: controller.signal,
     });
 
-    if (!resp.ok) throw new Error('TTS failed');
+    if (sessionId !== speechPlaybackSession) throw new DOMException('Speech cancelled', 'AbortError');
+    if (!resp.ok) {
+      let detail = '';
+      try { detail = (await resp.json()).error || ''; } catch (e) {}
+      throw new Error(detail || ('TTS HTTP ' + resp.status));
+    }
 
     const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-
-    ttsAudio.src = url;
-    ttsAudio.onended = () => {
-      URL.revokeObjectURL(url);
-      if (onEnd) onEnd();
-    };
-    ttsAudio.onerror = () => {
-      URL.revokeObjectURL(url);
-      if (onEnd) onEnd();
-    };
-    await ttsAudio.play();
-  } catch (e) {
-    console.error('TTS error:', e);
-    if (onEnd) onEnd();
+    if (!blob.size) throw new Error('TTS returned empty audio');
+    return { kind: 'blob', blob };
+  } catch (error) {
+    if (sessionId !== speechPlaybackSession) throw error;
+    if (allowLocalFallback && supportsLocalTts()) {
+      preferLocalTts = true;
+      console.warn('Neural TTS failed; using local speech synthesis:', error);
+      return { kind: 'local', text };
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    ttsRequestControllers.delete(controller);
   }
 }
 
+async function playLocalSpeechText(text, queue) {
+  if (!supportsLocalTts()) throw new Error('Local speech synthesis is unavailable');
+  const voices = await loadLocalTtsVoices();
+  if (queue.sessionId !== speechPlaybackSession) return;
+  return new Promise((resolve, reject) => {
+    const utterance = new SpeechSynthesisUtterance(text);
+    const voice = pickLocalTtsVoice(voices);
+    if (voice) {
+      utterance.voice = voice;
+      utterance.lang = voice.lang || 'zh-CN';
+    } else {
+      utterance.lang = 'zh-CN';
+    }
+    utterance.rate = 1.05;
+    utterance.pitch = 1.0;
+    let settled = false;
+    const settle = (error) => {
+      if (settled) return;
+      settled = true;
+      if (settleActiveTtsPlayback === settle) settleActiveTtsPlayback = null;
+      utterance.onend = null;
+      utterance.onerror = null;
+      if (error) reject(error); else resolve();
+    };
+    settleActiveTtsPlayback = settle;
+    utterance.onstart = () => {
+      if (!queue.started && queue.sessionId === speechPlaybackSession) {
+        queue.started = true;
+        if (queue.onStart) queue.onStart();
+      }
+    };
+    utterance.onend = () => settle();
+    utterance.onerror = event => settle(new Error('local speech synthesis failed: ' + (event.error || 'unknown')));
+    try {
+      speechSynthesis.cancel();
+      speechSynthesis.speak(utterance);
+    } catch (error) {
+      settle(error);
+    }
+  });
+}
+
+function playSpeechBlob(blob, queue) {
+  return new Promise((resolve, reject) => {
+    if (queue.sessionId !== speechPlaybackSession) { resolve(); return; }
+    cleanupTtsAudio();
+    ttsObjectUrl = URL.createObjectURL(blob);
+    ttsAudio.src = ttsObjectUrl;
+    let settled = false;
+    const settle = (error) => {
+      if (settled) return;
+      settled = true;
+      if (settleActiveTtsPlayback === settle) settleActiveTtsPlayback = null;
+      cleanupTtsAudio();
+      if (error) reject(error); else resolve();
+    };
+    settleActiveTtsPlayback = settle;
+    ttsAudio.onended = () => settle();
+    ttsAudio.onerror = () => settle(new Error('audio element playback failed'));
+    ttsAudio.play().then(() => {
+      if (!queue.started && queue.sessionId === speechPlaybackSession) {
+        queue.started = true;
+        if (queue.onStart) queue.onStart();
+      }
+    }).catch(settle);
+  });
+}
+
+async function playSpeechEntry(entry, queue) {
+  if (entry.kind === 'local') {
+    try {
+      return await playLocalSpeechText(entry.text, queue);
+    } catch (error) {
+      if (queue.sessionId !== speechPlaybackSession) return;
+      console.warn('Local TTS failed; trying neural speech synthesis:', error);
+      const remoteEntry = await prepareSpeechSegment(entry.text, queue.sessionId, false);
+      return playSpeechBlob(remoteEntry.blob, queue);
+    }
+  }
+  return playSpeechBlob(entry.blob, queue);
+}
+
+function enqueueSpeechSegment(queue, rawText) {
+  const text = cleanSpeechSegment(rawText);
+  if (!text || queue.sessionId !== speechPlaybackSession) return;
+  const result = prepareSpeechSegment(text, queue.sessionId)
+    .then(entry => ({ entry, error: null }))
+    .catch(error => ({ entry: null, error }));
+  queue.entries.push(result);
+  pumpSpeechQueue(queue);
+}
+
+function drainSpeechBuffer(queue, flush = false) {
+  while (queue.buffer) {
+    const boundary = queue.buffer.match(/[。！？!?；;\n]|[.](?=\s|$)/);
+    if (boundary?.index !== undefined) {
+      const end = boundary.index + boundary[0].length;
+      enqueueSpeechSegment(queue, queue.buffer.slice(0, end));
+      queue.buffer = queue.buffer.slice(end);
+      continue;
+    }
+    if (queue.buffer.length >= 110) {
+      const windowText = queue.buffer.slice(0, 100);
+      const commas = [...windowText.matchAll(/[，,、：:]/g)];
+      const preferred = commas.filter(item => item.index >= 48).pop();
+      const end = preferred ? preferred.index + 1 : 88;
+      enqueueSpeechSegment(queue, queue.buffer.slice(0, end));
+      queue.buffer = queue.buffer.slice(end);
+      continue;
+    }
+    break;
+  }
+  if (flush && queue.buffer) {
+    enqueueSpeechSegment(queue, queue.buffer);
+    queue.buffer = '';
+  }
+}
+
+async function pumpSpeechQueue(queue) {
+  if (queue.pumping || queue.sessionId !== speechPlaybackSession) return;
+  queue.pumping = true;
+  try {
+    while (queue.sessionId === speechPlaybackSession && queue.entries.length) {
+      const result = await queue.entries.shift();
+      if (queue.sessionId !== speechPlaybackSession) return;
+      if (result.error) throw result.error;
+      await playSpeechEntry(result.entry, queue);
+    }
+    if (queue.closed && queue.sessionId === speechPlaybackSession && !queue.entries.length) {
+      finishAssistantSpeech(queue.sessionId, queue.onEnd);
+    }
+  } catch (error) {
+    if (queue.sessionId === speechPlaybackSession) {
+      console.error('Jarvis TTS playback unavailable:', error);
+      showPetNotification('Jarvis 本地语音暂时不可用，请检查系统语音设置', 5200);
+      finishAssistantSpeech(queue.sessionId, queue.onEnd);
+    }
+  } finally {
+    queue.pumping = false;
+    if (queue.sessionId === speechPlaybackSession && queue.entries.length) {
+      pumpSpeechQueue(queue);
+    }
+  }
+}
+
+function createStreamingSpeech(onEnd, onStart) {
+  if (!voiceEnabled) {
+    let closed = false;
+    return {
+      push() {},
+      finish() {
+        if (closed) return;
+        closed = true;
+        if (onEnd) onEnd();
+      },
+    };
+  }
+
+  stopAssistantSpeech();
+  stopWakeWordListening();
+  const queue = {
+    sessionId: ++speechPlaybackSession,
+    entries: [],
+    buffer: '',
+    closed: false,
+    pumping: false,
+    started: false,
+    onEnd,
+    onStart,
+  };
+  activeSpeechQueue = queue;
+  return {
+    push(text) {
+      if (queue.closed || queue.sessionId !== speechPlaybackSession || !text) return;
+      queue.buffer += text;
+      drainSpeechBuffer(queue);
+    },
+    finish() {
+      if (queue.closed || queue.sessionId !== speechPlaybackSession) return;
+      queue.closed = true;
+      drainSpeechBuffer(queue, true);
+      pumpSpeechQueue(queue);
+    },
+  };
+}
+
+function speakText(text, onEnd, onStart) {
+  const stream = createStreamingSpeech(onEnd, onStart);
+  stream.push(text);
+  stream.finish();
+  return stream;
+}
+
 // ── SSE Chat ────────────────────────────────
+let activeChatController = null;
+let activeChatRequestId = null;
+let activeToolApproval = null;
+let activeToolApprovalTimer = null;
+
+function createChatRequestId() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  return 'chat-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+}
+
+function cancelActiveChat() {
+  dismissToolApproval();
+  const requestId = activeChatRequestId;
+  if (activeChatController) activeChatController.abort();
+  activeChatController = null;
+  activeChatRequestId = null;
+  if (requestId) {
+    fetch('/api/chat/' + encodeURIComponent(requestId) + '/cancel', {
+      method: 'POST',
+      keepalive: true,
+    }).catch(() => {});
+  }
+}
+
+function handleToolApproval(data) {
+  clearTimeout(activeToolApprovalTimer);
+  activeToolApproval = data;
+  document.getElementById('petApprovalTitle').textContent = data.title || '需要确认';
+  document.getElementById('petApprovalDetail').textContent = data.detail || data.tool_name || '';
+  document.getElementById('petApproval').classList.add('visible');
+  activeToolApprovalTimer = setTimeout(() => decideToolApproval(false),
+    Math.max(1000, (data.expires_in || 90) * 1000));
+}
+
+function dismissToolApproval() {
+  clearTimeout(activeToolApprovalTimer);
+  activeToolApprovalTimer = null;
+  activeToolApproval = null;
+  const panel = document.getElementById('petApproval');
+  if (panel) panel.classList.remove('visible');
+}
+
+async function decideToolApproval(approved) {
+  const approval = activeToolApproval;
+  dismissToolApproval();
+  if (!approval?.approval_id) return;
+  try {
+    const resp = await fetch('/api/approvals/' + encodeURIComponent(approval.approval_id), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approved: Boolean(approved) }),
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    showPetNotification(approved ? '已授权一次' : '已拒绝敏感操作', 2600);
+  } catch (error) {
+    showPetNotification('确认提交失败', 3200);
+  }
+}
+
 async function processUserInput(text) {
+  cancelActiveChat();
+  const requestId = createChatRequestId();
+  const chatController = new AbortController();
+  activeChatRequestId = requestId;
+  activeChatController = chatController;
   setState(STATE.THINKING);
 
   let lastError = null;
+  let fullText = '';
+  let startedSpeaking = false;
+  let receivedAnyText = false;
   const maxRetries = 2;
   const retryDelays = [1000, 2000];
+  const speechStream = createStreamingSpeech(() => {
+    setState(STATE.IDLE);
+    clearTimeout(wakeWordCooldownTimeout);
+    wakeWordCooldown = false;
+    scheduleWakeWordListening(300);
+  }, () => {
+    // During playback only the Jarvis wake word can interrupt speech.
+    clearTimeout(wakeWordCooldownTimeout);
+    wakeWordCooldown = false;
+    startWakeWordListening();
+  });
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0) {
@@ -785,7 +1530,8 @@ async function processUserInput(text) {
       const resp = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, request_id: requestId, conversation_id: 'desktop' }),
+        signal: chatController.signal,
       });
 
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -793,8 +1539,7 @@ async function processUserInput(text) {
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let fullText = '';
-      let startedSpeaking = false;
+      let currentEvent = '';
 
       while (true) {
         const { done, value } = await reader.read();
@@ -804,7 +1549,6 @@ async function processUserInput(text) {
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
 
-        let currentEvent = '';
         for (const line of lines) {
           if (line.startsWith('event: ')) {
             currentEvent = line.slice(7).trim();
@@ -816,41 +1560,77 @@ async function processUserInput(text) {
                   setState(STATE.SPEAKING);
                   startedSpeaking = true;
                 }
+                receivedAnyText = true;
                 fullText += data.text;
+                speechStream.push(data.text);
                 showPetText(fullText.slice(-80));
               } else if (currentEvent === 'error') {
-                showPetText('出了点问题: ' + data.message);
+                fullText = '出了点问题: ' + data.message;
+                receivedAnyText = true;
+                speechStream.push(fullText);
+                showPetText(fullText);
+              } else if (currentEvent === 'approval') {
+                handleToolApproval(data);
+              } else if (currentEvent === 'cancelled') {
+                throw new DOMException('Chat cancelled', 'AbortError');
               }
-            } catch (parseErr) {}
+            } catch (parseErr) {
+              if (parseErr?.name === 'AbortError') throw parseErr;
+            }
           }
         }
       }
 
       if (!fullText) {
-        showPetText('（未收到回复）');
+        fullText = '（未收到回复）';
+        speechStream.push(fullText);
+        showPetText(fullText);
       }
 
-      releaseCooldown();
-      setTimeout(startWakeWordListening, 300);
-      speakText(fullText, () => {
-        setState(STATE.IDLE);
-        releaseCooldown();
-        setTimeout(startWakeWordListening, 500);
-      });
+      if (currentState !== STATE.SPEAKING) setState(STATE.SPEAKING);
+      speechStream.finish();
+
+      if (activeChatRequestId === requestId) {
+        activeChatRequestId = null;
+        activeChatController = null;
+      }
 
       return;
 
     } catch (e) {
+      if (e?.name === 'AbortError' || chatController.signal.aborted) {
+        stopAssistantSpeech();
+        if (activeChatRequestId === requestId) {
+          activeChatRequestId = null;
+          activeChatController = null;
+        }
+        return;
+      }
       lastError = e;
       console.error(`Chat error (attempt ${attempt + 1}/${maxRetries + 1}):`, e);
+      if (receivedAnyText) {
+        showPetNotification('连接中断，已保留当前回复', 3200);
+        speechStream.finish();
+        if (activeChatRequestId === requestId) {
+          activeChatRequestId = null;
+          activeChatController = null;
+        }
+        return;
+      }
       if (attempt < maxRetries) continue;
     }
   }
 
   console.error('Chat failed after retries:', lastError);
+  if (activeChatRequestId === requestId) {
+    activeChatRequestId = null;
+    activeChatController = null;
+  }
   showPetNotification('连接失败，请检查服务是否运行', 5000);
   showPetText('连接失败');
-  setTimeout(returnToIdle, 2500);
+  if (currentState !== STATE.SPEAKING) setState(STATE.SPEAKING);
+  speechStream.push('连接失败，请检查服务是否运行。');
+  speechStream.finish();
 }
 
 function showPetText(text) {
@@ -988,6 +1768,8 @@ document.addEventListener('contextmenu', (e) => {
 // ── Pywebview Bridge ────────────────────────
 function expandToImmersive() {
   stopWakeWordListening();
+  window.jarvisLocalSpeech.stop(true);
+  localSpeechMode = null;
   if (commandRecognition) {
     try { commandRecognition.abort(); } catch (e) {}
     commandRecognition = null;
@@ -1000,6 +1782,7 @@ function expandToImmersive() {
 }
 
 function exitApp() {
+  window.jarvisLocalSpeech.destroy();
   try {
     window.pywebview.api.exit_app();
   } catch (e) {}
@@ -1029,15 +1812,57 @@ function updatePetClock() {
 }
 
 // ── Render Loop ─────────────────────────────
-function render() {
-  t++;
+function updatePetAdaptiveQuality(cost) {
+  if (petRenderQuality !== 'auto') return;
+  petRenderSamples.push(cost);
+  if (petRenderSamples.length < 90) return;
+  const average = petRenderSamples.reduce((sum, value) => sum + value, 0) / petRenderSamples.length;
+  petRenderSamples = [];
+  let next = petEffectiveRenderQuality;
+  if (average > 12) next = 'low';
+  else if (average > 7 && next === 'high') next = 'balanced';
+  else if (average < 3 && next === 'low') next = 'balanced';
+  else if (average < 2 && next === 'balanced') next = 'high';
+  if (next !== petEffectiveRenderQuality) {
+    petEffectiveRenderQuality = next;
+    initParticles();
+    petMotes = null;
+  }
+}
+
+function render(now = performance.now()) {
+  requestAnimationFrame(render);
+  if (document.hidden) return;
+  const interval = !petAnimationsEnabled ? 500 :
+    petEffectiveRenderQuality === 'low' ? 1000 / 30 :
+    petEffectiveRenderQuality === 'balanced' ? 1000 / 45 : 1000 / 60;
+  if (now - petLastRenderAt < interval) return;
+  petLastRenderAt = now;
+  const started = performance.now();
+  if (petAnimationsEnabled) t++;
   if (t > 100000) t = 0;
-  resize();
   ctx.clearRect(0, 0, W, H);
-  drawPetMotes();
+  if (petEffectiveRenderQuality !== 'low') drawPetMotes();
   drawParticles();
   drawCore();
-  requestAnimationFrame(render);
+  updatePetAdaptiveQuality(performance.now() - started);
+}
+
+async function loadPetSettings() {
+  try {
+    const resp = await fetch('/api/settings');
+    if (!resp.ok) return;
+    const settings = await resp.json();
+    voiceEnabled = settings.voice_enabled !== false;
+    petRenderQuality = ['auto', 'high', 'balanced', 'low'].includes(settings.render_quality)
+      ? settings.render_quality : 'auto';
+    petEffectiveRenderQuality = petRenderQuality === 'auto' ? 'high' : petRenderQuality;
+    petAnimationsEnabled = settings.animations_enabled !== false;
+    initParticles();
+    petMotes = null;
+  } catch (error) {
+    console.warn('Pet settings load failed:', error);
+  }
 }
 
 // ── Init ────────────────────────────────────
@@ -1049,6 +1874,7 @@ setInterval(savePetPosition, 5000);
 // Defer heavy init for fast first paint
 setTimeout(() => {
   initParticles();
+  loadPetSettings();
   render();
 }, 50);
 
@@ -1065,6 +1891,7 @@ scheduleHourlyChime();
 
 // ── Reminder polling ────────────────────────
 async function checkReminders() {
+  if (document.hidden) return;
   try {
     const resp = await fetch('/api/reminders/check');
     if (!resp.ok) return;
@@ -1081,6 +1908,28 @@ setInterval(checkServerHealth, 15000);
 
 setState(STATE.IDLE);
 setTimeout(startWakeWordListening, 300);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    window.jarvisLocalSpeech.stop(true);
+    localSpeechMode = null;
+    return;
+  }
+  if (currentState === STATE.IDLE) {
+    wakeWordCooldown = false;
+    startWakeWordListening();
+  }
+});
+
+function notifyDesktopReady() {
+  try {
+    if (window.pywebview && window.pywebview.api) {
+      window.pywebview.api.frontend_ready('pet');
+    }
+  } catch (e) {}
+}
+notifyDesktopReady();
+window.addEventListener('pywebviewready', notifyDesktopReady);
 </script>
 </body>
 </html>
