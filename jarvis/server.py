@@ -3,6 +3,7 @@ Jarvis FastAPI server — SSE streaming chat backend.
 """
 
 import json
+import re
 import uuid
 import time
 import asyncio
@@ -10,6 +11,8 @@ import threading
 import logging
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -24,16 +27,85 @@ from jarvis.diagnostics import configure_logging, record_metric, runtime_checks
 configure_logging()
 logger = logging.getLogger(__name__)
 
-# Cache last detected emotion for next-turn system prompt
-_last_emotion = "neutral"
-
-app = FastAPI(title="Jarvis", version="1.0")
 WEB_DIR = Path(__file__).parent / "web"
+_html_cache: dict[str, str] = {}
 _llm_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="jarvis-llm")
 _background_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="jarvis-bg")
+# Serialize short history reads, commits and clears. Never queue them behind model calls.
+_history_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-history")
 _request_lock = threading.Lock()
-_active_requests: dict[str, threading.Event] = {}
-_completed_requests: OrderedDict[str, str] = OrderedDict()
+_active_requests: dict[tuple[str, str], threading.Event] = {}
+_CHAT_IDLE_SECONDS = 60
+_MEMORY_HINT_RE = re.compile(
+    r"(记住|记得|我的名字|我叫|我是|我喜欢|我讨厌|我爱|别忘了|提醒我|生日|星座)", re.IGNORECASE
+)
+
+
+@dataclass
+class _ConversationState:
+    turns: int = 0
+    emotion: str = "neutral"
+    emotion_turn: int = 0
+
+
+_states: OrderedDict[str, _ConversationState] = OrderedDict()
+
+
+def _analyze_turn(conversation_id, state, turn, user_message, full_text):
+    """At most one background model call per exchange, even on extraction turns."""
+    from jarvis.persona import detect_emotion, extract_memories, save_extracted_memories
+
+    every_n = config.MEMORY_EXTRACT_EVERY_N
+    extract = bool(_MEMORY_HINT_RE.search(user_message)) or (
+        every_n > 0 and turn % every_n == 0
+    )
+    try:
+        with _request_lock:
+            if _states.get(conversation_id) is not state:
+                return
+        result = (extract_memories(user_message, full_text) if extract
+                  else detect_emotion(user_message))
+        if not isinstance(result, dict):
+            return
+        with _request_lock:
+            if _states.get(conversation_id) is not state:
+                return
+            if turn > state.emotion_turn:
+                state.emotion_turn = turn
+                state.emotion = result.get("detected", "neutral")
+        if extract:
+            save_extracted_memories(result, conversation_id)
+    except Exception:
+        logger.exception("Background conversation analysis failed")
+
+
+def _prepare_chat(conversation_id, user_message, emotion):
+    from jarvis.persona import build_system_prompt
+    from jarvis.memory.long_term import estimate_token_count
+
+    prompt = build_system_prompt(emotion)
+    budget = (config.MAX_CONTEXT_TOKENS - estimate_token_count(prompt)
+              - estimate_token_count(user_message) - 32)
+    history = long_term.get_conversation_context(
+        conversation_id=conversation_id, query=user_message,
+        recent_limit=min(config.SHORT_TERM_MAX_ROUNDS * 2, 48),
+        semantic_limit=config.SHORT_TERM_RETRIEVAL_K, token_budget=budget,
+    ) if budget > 0 else []
+    messages = [
+        {"role": turn["role"], "content": turn["content"]}
+        for turn in history if turn["role"] in ("user", "assistant")
+    ]
+    messages.append({"role": "user", "content": user_message})
+    return prompt, messages
+
+
+def _load_html(name: str) -> str:
+    """Serve HTML from an in-memory cache instead of disk on every request."""
+    content = _html_cache.get(name)
+    if content is None:
+        content = (WEB_DIR / name).read_text(encoding="utf-8")
+        _html_cache[name] = content
+    return content
 
 
 def _warm_runtime():
@@ -46,22 +118,28 @@ def _warm_runtime():
         # Client construction imports the OpenAI stack and creates the HTTP
         # transport, but performs no network request.
         get_llm().client
-        build_system_prompt(_last_emotion)
+        build_system_prompt("neutral")
     except Exception:
         # Missing API configuration should be reported by the actual request;
         # it must not prevent the local interface from starting.
         pass
 
 
-@app.on_event("startup")
-async def warm_runtime_on_startup():
-    asyncio.get_running_loop().run_in_executor(_background_executor, _warm_runtime)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(_background_executor, _warm_runtime)
     from jarvis.speech import local_speech_status, warm_local_speech
+    from jarvis.speech import local_tts_status, warm_local_tts
 
     if local_speech_status()["available"]:
-        asyncio.get_running_loop().run_in_executor(
-            _background_executor, warm_local_speech
-        )
+        loop.run_in_executor(_background_executor, warm_local_speech)
+    if config.TTS_BACKEND != "edge" and local_tts_status()["available"]:
+        loop.run_in_executor(_background_executor, warm_local_tts)
+    yield
+
+
+app = FastAPI(title="Jarvis", version="1.0", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):
@@ -84,244 +162,192 @@ def _sse(event: str, data: str) -> str:
     return f"event: {event}\ndata: {data}\n\n"
 
 
+def _run_llm(loop, queue, slots, cancel_event, **kwargs):
+    """Bound both pending loop callbacks and queued chunks without dropping text."""
+    def send(kind, payload):
+        while not cancel_event.is_set():
+            if slots.acquire(timeout=0.1):
+                loop.call_soon_threadsafe(queue.put_nowait, (kind, payload))
+                return
+
+    try:
+        from jarvis.tools import TOOLS
+        from jarvis.llm import get_llm
+        chunks = []
+        for chunk in get_llm().chat_with_tools(
+            tools=TOOLS, cancel_event=cancel_event, **kwargs
+        ):
+            if isinstance(chunk, tuple):
+                name, value = chunk
+                kind = name.strip("_")
+                send(kind, value)
+                if kind in {"done", "cancelled", "error"}:
+                    return
+            else:
+                chunks.append(chunk)
+                send("text", chunk)
+        send("done", "".join(chunks))
+    except Exception as exc:
+        if not cancel_event.is_set():
+            send("error", str(exc))
+
+
+def _idle_limit(kind, payload):
+    # Keep the normal idle allowance after the user has made a decision.
+    return _CHAT_IDLE_SECONDS + (payload["expires_in"] if kind == "approval" else 0)
+
+
 @app.post("/api/chat")
 async def chat(req: ChatRequest, http_request: Request):
     request_started = time.perf_counter()
     user_message = req.message.strip()
-    if not user_message:
-        async def _empty():
-            yield _sse("done", json.dumps({"text": ""}))
-        return StreamingResponse(_empty(), media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache"})
-
-    request_id = (req.request_id or str(uuid.uuid4())).strip()[:80]
-    conversation_id = (req.conversation_id or "default").strip()[:80] or "default"
-    persisted_response = long_term.get_completed_response(conversation_id, request_id)
-    with _request_lock:
-        cached_response = _completed_requests.get(request_id)
-        if cached_response is None and persisted_response is not None:
-            cached_response = persisted_response
-            _completed_requests[request_id] = persisted_response
-        if cached_response is not None:
-            _completed_requests.move_to_end(request_id)
-            while len(_completed_requests) > 64:
-                _completed_requests.popitem(last=False)
-            cancel_event = None
-        else:
-            previous_request = _active_requests.get(request_id)
-            if previous_request:
-                previous_request.set()
-            cancel_event = threading.Event()
-            _active_requests[request_id] = cancel_event
-
-    if cached_response is not None:
-        async def _replay():
-            yield _sse("meta", json.dumps({"request_id": request_id, "cached": True}))
-            if cached_response:
-                yield _sse("text", json.dumps({"text": cached_response}))
-            yield _sse("done", json.dumps({"text": cached_response}))
-        return StreamingResponse(
-            _replay(), media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+    request_id = (req.request_id or "").strip()[:80] or str(uuid.uuid4())
+    conversation_id = req.conversation_id.strip()[:80] or "default"
+    key = (conversation_id, request_id)
+    cancel_event = threading.Event()
 
     async def _stream():
-        global _last_emotion
-        from jarvis.persona import build_system_prompt
+        if not user_message:
+            yield _sse("done", json.dumps({"text": ""}))
+            return
+
         loop = asyncio.get_running_loop()
-        yield _sse("meta", json.dumps({"request_id": request_id}))
-
-        # 1. 用上次缓存的情绪构建系统提示词（省掉一次 LLM 调用）
-        system_prompt = await loop.run_in_executor(
-            _background_executor, build_system_prompt, _last_emotion
-        )
-
-        # 3. LLM 流式生成 (放在 executor 中, 用队列桥接)
-        q: asyncio.Queue = asyncio.Queue(maxsize=192)
-
-        # 最近对话 + 与当前问题相关的旧对话，并按 token 预算截断。
-        history = await loop.run_in_executor(
-            _background_executor,
-            lambda: long_term.get_conversation_context(
-                conversation_id=conversation_id,
-                query=user_message,
-                recent_limit=min(config.SHORT_TERM_MAX_ROUNDS * 2, 48),
-                semantic_limit=config.SHORT_TERM_RETRIEVAL_K,
-                token_budget=max(1000, config.MAX_CONTEXT_TOKENS - 900),
-            ),
-        )
-        history_messages = [
-            {"role": turn["role"], "content": turn["content"]}
-            for turn in history if turn["role"] in ("user", "assistant")
-        ]
-        history_messages.append({"role": "user", "content": user_message})
-
-        def _llm_runner():
-            from jarvis.tools import TOOLS
-            from jarvis.llm import get_llm
-            llm = get_llm()
-            full = ""
-            terminal_sent = False
-
-            def enqueue(kind, value):
-                def put():
-                    try:
-                        q.put_nowait((kind, value))
-                    except asyncio.QueueFull:
-                        if kind in ("done", "error", "cancelled"):
-                            try:
-                                q.get_nowait()
-                                q.put_nowait((kind, value))
-                            except (asyncio.QueueEmpty, asyncio.QueueFull):
-                                pass
-                loop.call_soon_threadsafe(put)
-
-            try:
-                for chunk in llm.chat_with_tools(
-                    system_prompt=system_prompt,
-                    messages=history_messages,
-                    tools=TOOLS,
-                    cancel_event=cancel_event,
-                    request_id=request_id,
-                ):
-                    if isinstance(chunk, tuple) and chunk[0] == "__done__":
-                        full = chunk[1]
-                        break
-                    if isinstance(chunk, tuple) and chunk[0] == "__cancelled__":
-                        terminal_sent = True
-                        enqueue("cancelled", chunk[1])
-                        return
-                    if isinstance(chunk, tuple) and chunk[0] == "__status__":
-                        enqueue("status", chunk[1])
-                        continue
-                    if isinstance(chunk, tuple) and chunk[0] == "__approval__":
-                        enqueue("approval", chunk[1])
-                        continue
-                    full += chunk
-                    enqueue("text", chunk)
-            except Exception as e:
-                terminal_sent = True
-                enqueue("error", str(e))
-            if not terminal_sent:
-                enqueue("done", full)
-
-        # 启动 LLM 线程
-        loop.run_in_executor(_llm_executor, _llm_runner)
-
-        # 从队列中消费
-        full_text = ""
-        error_msg = None
-        was_cancelled = False
-        last_activity = time.monotonic()
-        while True:
-            try:
-                msg_type, payload = await asyncio.wait_for(q.get(), timeout=0.75)
-            except asyncio.TimeoutError:
-                if cancel_event.is_set() or await http_request.is_disconnected():
-                    cancel_event.set()
-                    was_cancelled = True
-                    break
-                if time.monotonic() - last_activity > 60:
-                    cancel_event.set()
-                    error_msg = "响应超时"
-                    break
-                continue
-
-            last_activity = time.monotonic()
-
-            if msg_type == "text":
-                full_text += str(payload)
-                yield _sse("text", json.dumps({"text": str(payload)}))
-            elif msg_type == "status":
-                yield _sse("status", json.dumps({"state": str(payload)}))
-            elif msg_type == "approval":
-                yield _sse("approval", json.dumps(payload, ensure_ascii=False))
-            elif msg_type == "done":
-                full_text = str(payload)
-                break
-            elif msg_type == "error":
-                error_msg = str(payload)
-                break
-            elif msg_type == "cancelled":
-                was_cancelled = True
-                break
-
-        if was_cancelled:
-            yield _sse("cancelled", json.dumps({"request_id": request_id}))
-            return
-        if error_msg:
-            yield _sse("error", json.dumps({"message": error_msg}))
-            return
-
-        # 4. 原子持久化完整问答；取消/失败的半轮不会污染上下文。
-        await loop.run_in_executor(
-            _background_executor,
-            long_term.save_exchange,
-            conversation_id,
-            request_id,
-            user_message,
-            full_text,
-        )
         with _request_lock:
-            _completed_requests[request_id] = full_text
-            _completed_requests.move_to_end(request_id)
-            while len(_completed_requests) > 64:
-                _completed_requests.popitem(last=False)
+            previous = _active_requests.get(key)
+            if previous:
+                previous.set()
+            _active_requests[key] = cancel_event
+            state = _states.setdefault(conversation_id, _ConversationState())
+            _states.move_to_end(conversation_id)
+            if len(_states) > 64:
+                _states.popitem(last=False)
+            emotion = state.emotion
 
-        # 5. 后台: 情绪检测 + 记忆提取 (不阻塞响应)
-        def _background_tasks():
-            global _last_emotion
-            from jarvis.persona import detect_emotion, extract_memories, save_extracted_memories
-            try:
-                emotion = detect_emotion(user_message)
-                if isinstance(emotion, dict):
-                    _last_emotion = emotion.get("detected", "neutral")
-            except Exception:
-                pass
-            try:
-                extractions = extract_memories(user_message, full_text)
-                save_extracted_memories(extractions, conversation_id)
-            except Exception:
-                pass
-
-        loop.run_in_executor(_background_executor, _background_tasks)
-
-        yield _sse("done", json.dumps({"text": full_text}))
-
-    async def _managed_stream():
-        outcome = "completed"
+        outcome = "disconnected"
         try:
-            async for item in _stream():
-                yield item
+            # SQLite already has an index on (conversation_id, request_id, role).
+            # A second in-memory response cache would survive a history clear.
+            cached = await loop.run_in_executor(
+                _history_executor, long_term.get_completed_response, *key
+            )
+            if cancel_event.is_set():
+                outcome = "cancelled"
+                yield _sse("cancelled", json.dumps({"request_id": request_id}))
+                return
+            if cached is not None:
+                yield _sse("meta", json.dumps({"request_id": request_id, "cached": True}))
+                if cached and not cancel_event.is_set():
+                    yield _sse("text", json.dumps({"text": cached}))
+                if cancel_event.is_set():
+                    outcome = "cancelled"
+                    yield _sse("cancelled", json.dumps({"request_id": request_id}))
+                    return
+                outcome = "cached"
+                yield _sse("done", json.dumps({"text": cached}))
+                return
+
+            yield _sse("meta", json.dumps({"request_id": request_id}))
+            prompt, messages = await asyncio.to_thread(
+                _prepare_chat, conversation_id, user_message, emotion
+            )
+            queue = asyncio.Queue()
+            slots = threading.BoundedSemaphore(192)
+            if not cancel_event.is_set():
+                loop.run_in_executor(
+                    _llm_executor,
+                    lambda: _run_llm(
+                        loop, queue, slots, cancel_event, system_prompt=prompt,
+                        messages=messages, request_id=request_id,
+                        conversation_id=conversation_id,
+                    ),
+                )
+            deadline = time.monotonic() + _CHAT_IDLE_SECONDS
+            first_text = True
+            while not cancel_event.is_set():
+                try:
+                    kind, payload = await asyncio.wait_for(queue.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    if await http_request.is_disconnected():
+                        return
+                    if time.monotonic() >= deadline:
+                        cancel_event.set()
+                        outcome = "timeout"
+                        yield _sse("error", json.dumps({"message": "响应超时"}))
+                        return
+                    continue
+
+                slots.release()
+                if cancel_event.is_set() or kind == "cancelled":
+                    break
+                deadline = time.monotonic() + _idle_limit(kind, payload)
+                if kind == "text":
+                    if first_text:
+                        record_metric("chat_first_text", request_started)
+                        first_text = False
+                    yield _sse("text", json.dumps({"text": payload}))
+                elif kind == "status":
+                    yield _sse("status", json.dumps({"state": payload}))
+                elif kind in {"approval", "round"}:
+                    yield _sse(kind, json.dumps(payload, ensure_ascii=False))
+                elif kind == "error":
+                    outcome = "failed"
+                    yield _sse("error", json.dumps({"message": str(payload)}))
+                    return
+                elif kind == "done":
+                    # Check cancellation before queuing the commit. A subsequent
+                    # clear is serialized behind it on the same history executor.
+                    await loop.run_in_executor(
+                        _history_executor, long_term.save_exchange, *key, user_message, payload
+                    )
+                    if cancel_event.is_set():
+                        break
+                    with _request_lock:
+                        state.turns += 1
+                        turn = state.turns
+                    loop.run_in_executor(
+                        _background_executor, _analyze_turn, conversation_id,
+                        state, turn, user_message, payload,
+                    )
+                    outcome = "completed"
+                    yield _sse("done", json.dumps({"text": payload}))
+                    return
+
+            outcome = "cancelled"
+            yield _sse("cancelled", json.dumps({"request_id": request_id}))
         except Exception:
             outcome = "failed"
-            raise
+            logger.exception("Chat processing failed")
+            yield _sse("error", json.dumps({"message": "对话处理失败，请查看日志"}))
         finally:
+            cancel_event.set()
             with _request_lock:
-                if _active_requests.get(request_id) is cancel_event:
-                    _active_requests.pop(request_id, None)
-            if await http_request.is_disconnected():
-                cancel_event.set()
-                outcome = "disconnected"
-            record_metric("chat", request_started, outcome == "completed", outcome)
+                if _active_requests.get(key) is cancel_event:
+                    _active_requests.pop(key, None)
+            record_metric("chat", request_started, outcome in {"completed", "cached"}, outcome)
             logger.info("chat request_id=%s conversation_id=%s outcome=%s",
                         request_id, conversation_id, outcome)
 
     return StreamingResponse(
-        _managed_stream(),
-        media_type="text/event-stream",
+        _stream(), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
 @app.post("/api/chat/{request_id}/cancel")
-async def cancel_chat(request_id: str):
+async def cancel_chat(request_id: str, conversation_id: str | None = None):
+    rid = request_id.strip()[:80]
     with _request_lock:
-        cancel_event = _active_requests.get(request_id[:80])
-    if not cancel_event:
-        return {"status": "not_found", "request_id": request_id}
-    cancel_event.set()
-    return {"status": "cancelled", "request_id": request_id}
+        if conversation_id is None:
+            # Old clients only sent a request ID. Never cancel an ambiguous match.
+            matches = [event for (_, r), event in _active_requests.items() if r == rid]
+            if len(matches) > 1:
+                return {"status": "ambiguous", "request_id": rid}
+            cancel_event = matches[0] if matches else None
+        else:
+            cancel_event = _active_requests.get((conversation_id.strip()[:80] or "default", rid))
+        if cancel_event is not None:
+            cancel_event.set()
+    return {"status": "cancelled" if cancel_event else "not_found", "request_id": rid}
 
 
 @app.post("/api/approvals/{approval_id}")
@@ -338,11 +364,11 @@ async def decide_approval(approval_id: str, decision: ApprovalDecision):
 
 @app.get("/api/profile")
 async def get_profile():
-    profiles = long_term.get_all_active_profiles()
-    from jarvis.memory.decay import calculate_weight, get_decay_stage
+    profiles = await asyncio.to_thread(long_term.get_all_active_profiles)
+    from jarvis.memory.decay import get_decay_stage
     items = []
     for p in profiles:
-        w = calculate_weight(p)
+        w = p["current_weight"]
         items.append({
             "id": p["id"], "category": p["category"],
             "key": p["key"], "value": p["value"],
@@ -363,15 +389,24 @@ async def delete_profile(key: str):
 
 
 @app.delete("/api/memory")
-async def clear_memory(conversation_id: str = "desktop"):
-    long_term.clear_conversation(conversation_id[:80] or "desktop")
+async def clear_memory(conversation_id: str = "default"):
+    conversation_id = conversation_id.strip()[:80] or "default"
+    with _request_lock:
+        for (cid, _), event in _active_requests.items():
+            if cid == conversation_id:
+                event.set()
+        _states.pop(conversation_id, None)
+    await asyncio.get_running_loop().run_in_executor(
+        _history_executor, long_term.clear_conversation, conversation_id
+    )
     return {"status": "ok", "conversation_id": conversation_id}
 
 
 @app.get("/api/conversations/{conversation_id}")
 async def get_conversation(conversation_id: str, limit: int = 80):
-    turns = long_term.get_recent_conversation(
-        conversation_id[:80] or "default", min(max(limit, 1), 200)
+    conversation_id = conversation_id.strip()[:80] or "default"
+    turns = await asyncio.to_thread(
+        long_term.get_recent_conversation, conversation_id, min(max(limit, 1), 200)
     )
     return {"conversation_id": conversation_id, "turns": turns, "count": len(turns)}
 
@@ -384,7 +419,7 @@ async def health():
 
 @app.get("/api/diagnostics")
 async def diagnostics():
-    return runtime_checks()
+    return await asyncio.to_thread(runtime_checks)
 
 
 @app.get("/api/speech/status")
@@ -434,7 +469,7 @@ async def speech_websocket(websocket: WebSocket):
                     control = json.loads(message["text"])
                 except json.JSONDecodeError:
                     control = {}
-                if control.get("type") == "finish":
+                if isinstance(control, dict) and control.get("type") == "finish":
                     events = await asyncio.to_thread(session.finish)
 
             should_close = False
@@ -482,7 +517,7 @@ async def update_settings(settings: SettingsUpdate):
 @app.get("/api/reminders/check")
 async def check_reminders():
     """Check for due reminders. Polled by frontend."""
-    due = long_term.get_due_reminders(time.time())
+    due = await asyncio.to_thread(long_term.get_due_reminders, time.time())
     return {"reminders": due}
 
 
@@ -501,23 +536,29 @@ async def cancel_reminder(reminder_id: str):
 
 @app.post("/api/tts")
 async def tts(req: ChatRequest):
-    """Generate TTS audio using Edge neural voice. Returns MP3 bytes."""
-    from jarvis.tts import generate_tts
+    """Generate TTS audio. Returns WAV (local Sherpa-ONNX) or MP3 (Edge)."""
+    from jarvis.tts import synthesize_tts
     text = req.message.strip()
     if not text:
         from fastapi.responses import Response
         return Response(content=b"", media_type="audio/mpeg")
     started_at = time.perf_counter()
     try:
-        audio = await generate_tts(text)
+        audio, backend = await synthesize_tts(text)
+        if backend == "sherpa-onnx":
+            media_type = "audio/wav"
+            voice_label = "sherpa-onnx-vits-melo"
+        else:
+            media_type = "audio/mpeg"
+            voice_label = config.TTS_VOICE
         from fastapi.responses import Response
-        from jarvis.config import config
         response = Response(
             content=audio,
-            media_type="audio/mpeg",
+            media_type=media_type,
             headers={
                 "Cache-Control": "no-store",
-                "X-Jarvis-Voice": config.TTS_VOICE,
+                "X-Jarvis-Voice": voice_label,
+                "X-Jarvis-TTS-Backend": backend,
             },
         )
         record_metric("tts", started_at, True)
@@ -529,19 +570,31 @@ async def tts(req: ChatRequest):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
+@app.get("/api/tts/status")
+async def tts_status():
+    """Report local TTS engine availability."""
+    from jarvis.speech import local_tts_engine, local_tts_status
+
+    status = local_tts_status()
+    status["loaded"] = local_tts_engine.loaded
+    if local_tts_engine.load_error:
+        status["load_error"] = local_tts_engine.load_error
+    return status
+
+
 @app.get("/pet", response_class=HTMLResponse)
 async def pet():
-    return (WEB_DIR / "pet.html").read_text(encoding="utf-8")
+    return _load_html("pet.html")
 
 
 @app.get("/immersive", response_class=HTMLResponse)
 async def immersive():
-    return (WEB_DIR / "immersive.html").read_text(encoding="utf-8")
+    return _load_html("immersive.html")
 
 
 @app.get("/", response_class=HTMLResponse)
 async def index():
-    return (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    return _load_html("index.html")
 
 
 if (WEB_DIR).exists():

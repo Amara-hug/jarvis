@@ -7,5 +7,8 @@ chroma_data/
 venv/
 jarvis_config.json
 *.mp3
+*.wav
 *.log
+*.db-shm
+*.db-wal
 models/

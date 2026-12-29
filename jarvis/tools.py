@@ -5,6 +5,8 @@ Tools are defined as JSON Schema for the LLM function-calling API,
 with corresponding Python functions to execute.
 """
 
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -22,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 
 SENSITIVE_TOOLS = {"take_screenshot", "read_clipboard", "write_clipboard"}
+SIDE_EFFECT_TOOLS = {"open_app", "search_web", "write_clipboard", "set_timer"}
+APPROVAL_TIMEOUT = 90
 
 
 @dataclass
@@ -54,7 +58,7 @@ def create_tool_approval(name: str, arguments: dict, request_id: str) -> dict:
         preview = text.replace("\n", " ")[:80]
         detail = f"写入剪贴板：{preview}{'…' if len(text) > 80 else ''}"
     pending = PendingApproval(
-        event=threading.Event(), approved=None, created_at=time_module.time(),
+        event=threading.Event(), approved=None, created_at=time_module.monotonic(),
         request_id=request_id, tool_name=name,
     )
     with _approval_lock:
@@ -65,14 +69,15 @@ def create_tool_approval(name: str, arguments: dict, request_id: str) -> dict:
         "tool_name": name,
         "title": "需要你的确认",
         "detail": detail,
-        "expires_in": 90,
+        "expires_in": APPROVAL_TIMEOUT,
     }
 
 
 def resolve_tool_approval(approval_id: str, approved: bool) -> bool:
     with _approval_lock:
         pending = _pending_approvals.get(approval_id)
-        if not pending:
+        if (not pending or pending.event.is_set()
+                or time_module.monotonic() >= pending.created_at + APPROVAL_TIMEOUT):
             return False
         pending.approved = bool(approved)
         pending.event.set()
@@ -80,7 +85,7 @@ def resolve_tool_approval(approval_id: str, approved: bool) -> bool:
 
 
 def wait_for_tool_approval(approval_id: str, cancel_event=None,
-                           timeout: float = 90.0) -> bool:
+                           timeout: float = APPROVAL_TIMEOUT) -> bool:
     deadline = time_module.monotonic() + timeout
     try:
         while time_module.monotonic() < deadline:
@@ -88,7 +93,10 @@ def wait_for_tool_approval(approval_id: str, cancel_event=None,
                 pending = _pending_approvals.get(approval_id)
             if not pending:
                 return False
-            if pending.event.wait(timeout=0.25):
+            remaining = min(deadline, pending.created_at + APPROVAL_TIMEOUT) - time_module.monotonic()
+            if remaining <= 0:
+                return False
+            if pending.event.wait(timeout=min(0.25, remaining)):
                 return bool(pending.approved)
             if cancel_event and cancel_event.is_set():
                 return False
@@ -563,8 +571,8 @@ _tool_inflight: dict[str, threading.Event] = {}
 
 def execute_tool(name: str, arguments: dict, request_id: str | None = None,
                  tool_call_id: str | None = None,
-                 approval_granted: bool = False) -> dict:
-    """Execute a tool once per request/tool-call pair.
+                 approval_granted: bool = False, conversation_id: str = "default") -> dict:
+    """Run side effects once per logical action, even when a retry changes call IDs.
 
     Frontend reconnects and model retries can replay a tool call. The
     idempotency cache prevents launching an app, writing the clipboard, or
@@ -584,8 +592,11 @@ def execute_tool(name: str, arguments: dict, request_id: str | None = None,
     owner = True
     wait_event = None
     if request_id and tool_call_id:
-        cache_key = f"{request_id}:{tool_call_id}"
-        if name in {"open_app", "search_web", "write_clipboard", "set_timer"}:
+        identity = arguments if name in SIDE_EFFECT_TOOLS else tool_call_id
+        key_data = json.dumps([conversation_id, request_id, name, identity],
+                              sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        cache_key = hashlib.sha256(key_data.encode("utf-8")).hexdigest()
+        if name in SIDE_EFFECT_TOOLS:
             from jarvis.memory.long_term import long_term
             persisted = long_term.get_tool_result(cache_key)
             if persisted is not None:
@@ -616,9 +627,12 @@ def execute_tool(name: str, arguments: dict, request_id: str | None = None,
         result = {"success": False, "message": f"执行 {name} 失败: {str(e)}"}
 
     if cache_key and wait_event:
-        if name in {"open_app", "search_web", "write_clipboard", "set_timer"}:
-            from jarvis.memory.long_term import long_term
-            long_term.save_tool_result(cache_key, name, result)
+        if name in SIDE_EFFECT_TOOLS:
+            try:
+                long_term.save_tool_result(cache_key, name, result)
+            except Exception:
+                # The handler already ran. Release duplicate callers with its result.
+                logger.exception("Failed to persist tool result for %s", name)
         with _tool_cache_lock:
             _tool_result_cache[cache_key] = dict(result)
             _tool_result_cache.move_to_end(cache_key)

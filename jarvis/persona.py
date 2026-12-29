@@ -15,7 +15,7 @@ from jarvis.llm import get_llm
 from jarvis.memory.short_term import get_short_term
 short_term = get_short_term()
 from jarvis.memory.long_term import long_term
-from jarvis.memory.decay import calculate_weight, decay_hint
+from jarvis.memory.decay import decay_hint
 
 
 # ── System Prompt ────────────────────────────────────────────
@@ -73,7 +73,7 @@ def build_system_prompt(emotion: str | None = None) -> str:
     profiles = long_term.get_all_active_profiles()
     profile_lines = []
     for p in profiles[:10]:
-        weight = calculate_weight(p)
+        weight = p["current_weight"]
         hint = decay_hint(weight)
         profile_lines.append(
             f"- {hint}{p['category']}/{p['key']}: {p['value']}"
@@ -98,10 +98,11 @@ def build_system_prompt(emotion: str | None = None) -> str:
 
 # ── Memory Extraction ─────────────────────────────────────────
 
-MEMORY_EXTRACT_PROMPT = """分析以下对话，提取关于用户的重要信息。只回复 JSON，不要其他内容。
+MEMORY_EXTRACT_PROMPT = """分析用户当前情绪，并从以下对话中提取关于用户的重要信息。只回复 JSON，不要其他内容。
 
 返回格式:
 {
+  "detected": "neutral|tired|stressed|excited|sad",
   "extractions": [
     {"category": "preference|habit|goal|background|health", "key": "简短的关键词", "value": "具体信息", "importance": 0.0-1.0}
   ],
@@ -110,6 +111,7 @@ MEMORY_EXTRACT_PROMPT = """分析以下对话，提取关于用户的重要信�
 }
 
 规则:
+- detected 只填一个情绪类别，无法判断时填 neutral
 - 只提取明确、有价值的信息，不要凭空猜测
 - 如果用户随口提到喜欢/不喜欢的某物，归为 preference
 - 如果用户提到定期做的事情，归为 habit

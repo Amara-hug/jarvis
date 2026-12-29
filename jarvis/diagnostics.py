@@ -128,6 +128,18 @@ def runtime_checks() -> dict:
         )
     add("local_speech", speech_status["available"], speech_detail)
 
+    from jarvis.speech import local_tts_engine, local_tts_status
+
+    tts_status = local_tts_status()
+    tts_detail = "sherpa-onnx vits-melo ready"
+    if not tts_status["available"]:
+        missing = tts_status["missing"][:2]
+        tts_detail = (
+            local_tts_engine.load_error
+            or ("missing: " + ", ".join(missing) if missing else "package unavailable")
+        )
+    add("local_tts", tts_status["available"], tts_detail)
+
     return {
         "status": "ok" if all(item["ok"] for item in checks) else "degraded",
         "checks": checks,
