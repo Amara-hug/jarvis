@@ -4,35 +4,36 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function element() {
+function element(canvas = {}) {
   const classes = new Set();
   return {
     children: [], value: '', dataset: {}, style: {},
     classList: {
       add: key => classes.add(key), remove: key => classes.delete(key),
       contains: key => classes.has(key),
+      toggle(key, enabled) { if (enabled) classes.add(key); else classes.delete(key); },
     },
     get firstElementChild() { return this.children[0]; },
     appendChild(node) { this.children.push(node); node.parentNode = this; },
     replaceChildren() { this.children = []; },
     remove() { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); },
-    focus() {}, blur() {}, getContext() { return {}; },
+    focus() {}, blur() {}, getContext() { return canvas; },
     addEventListener(type, fn) { this['on' + type] = fn; },
   };
 }
 
-function page(name) {
+function page(name, canvas = {}) {
   const nodes = new Map();
   const handlers = {};
   const byId = id => {
-    if (!nodes.has(id)) nodes.set(id, element());
+    if (!nodes.has(id)) nodes.set(id, element(canvas));
     return nodes.get(id);
   };
   let scheduled = 0;
   const ctx = vm.createContext({
     console, TextDecoder, AbortController, AbortSignal, DOMException, performance,
     document: {
-      body: element(), readyState: 'loading', createElement: element, getElementById: byId,
+      body: element(), readyState: 'loading', createElement: () => element(canvas), getElementById: byId,
       addEventListener(type, fn) { handlers[type] = fn; },
       querySelector() { return null; },
     },
@@ -53,6 +54,163 @@ function page(name) {
   }
   return { ctx, handlers, byId };
 }
+
+// Drive actual page scripts with fake animation frames and a counting canvas.
+function animationPage(name) {
+  const calls = {};
+  const canvas = new Proxy({ globalAlpha: 1 }, {
+    get(target, key) {
+      if (key in target) return target[key];
+      return (...args) => {
+        assert.ok(!args.some(arg => typeof arg === 'number' && !Number.isFinite(arg)), key);
+        calls[key] = (calls[key] || 0) + 1;
+        if (key === 'createRadialGradient' || key === 'createLinearGradient') {
+          return { addColorStop() {} };
+        }
+      };
+    },
+  });
+  const { ctx, handlers } = page(name, canvas);
+  const queue = new Map();
+  let id = 0;
+  Object.assign(ctx, {
+    innerWidth: name === 'pet' ? 280 : 1280,
+    innerHeight: name === 'pet' ? 220 : 720,
+    devicePixelRatio: 3,
+    requestAnimationFrame(fn) { queue.set(++id, fn); return id; },
+    cancelAnimationFrame(key) { queue.delete(key); },
+  });
+  const run = code => vm.runInContext(code, ctx, { timeout: 1000 });
+  function tick(now) {
+    assert.equal(queue.size, 1);
+    const [key, fn] = queue.entries().next().value;
+    queue.delete(key);
+    fn(now);
+  }
+  return { ctx, handlers, queue, tick, run, calls };
+}
+
+for (const name of ['pet', 'immersive']) {
+  const angle = name === 'pet' ? 'petAngle' : 'coreAngle';
+  test(name + ' freezes particles and paints state changes only once with animation off', () => {
+    const { ctx, run, queue, tick, handlers } = animationPage(name);
+    run('renderer.start()');
+    tick(0);
+    tick(17);
+    run('renderer.configure({animations_enabled:false})');
+    tick(34);
+    assert.equal(queue.size, 0);
+    assert.ok(ctx.document.body.classList.contains('animations-off'));
+    const snapshot = 'JSON.stringify([t, ' + angle + ', particles, ' +
+      (name === 'pet' ? 'petMotes' : 'energyMotes') + '])';
+    const frozen = run(snapshot);
+    run('setState(STATE.LISTENING); setState(STATE.SPEAKING)');
+    tick(5000);
+    assert.equal(queue.size, 0);
+    assert.equal(run(snapshot), frozen);
+    if (name === 'immersive') {
+      assert.equal(run('waveformInterval'), null);
+      assert.equal(run('coreSmooth.hue'), 194);
+    }
+    handlers.resize();
+    tick(5100);
+    assert.equal(queue.size, 0);
+    run('renderer.configure({animations_enabled:true})');
+    tick(9999);
+    tick(10016);
+    assert.ok(run('t') > 2 && run('t') < 2.1);
+  });
+
+  test(name + ' resumes without a time jump and integrates rotation across state changes', () => {
+    const { ctx, run, queue, tick } = animationPage(name);
+    run('renderer.start(); t = 99999');
+    tick(0);
+    tick(17);
+    const before = run(angle);
+    run('setState(STATE.THINKING)');
+    tick(34);
+    assert.ok(run('t') > 100000);
+    assert.ok(run(angle) > before && run(angle) - before < 0.025);
+    ctx.document.hidden = true;
+    run('renderer.visibilityChanged()');
+    assert.equal(queue.size, 0);
+    const paused = run('t');
+    ctx.document.hidden = false;
+    run('renderer.visibilityChanged()');
+    tick(3600000);
+    assert.equal(run('t'), paused);
+  });
+
+  test(name + ' reuses glows, honors DPI limits and reduces work on low quality', () => {
+    const { ctx, run, tick, calls } = animationPage(name);
+    run('renderer.configure({render_quality:"high"}); renderer.start()');
+    tick(0);
+    const gradients = calls.createRadialGradient;
+    const sprites = calls.drawImage;
+    const strokes = calls.stroke;
+    assert.equal(run('canvas.width'), 2 * ctx.innerWidth);
+    tick(17);
+    assert.ok(calls.createRadialGradient - gradients < 15);
+    run('renderer.configure({render_quality:"low"})');
+    const before = { ...calls };
+    tick(34);
+    assert.equal(run('canvas.width'), ctx.innerWidth);
+    assert.ok(calls.drawImage - before.drawImage < sprites);
+    if (name === 'immersive') {
+      assert.ok(calls.stroke - before.stroke < strokes);
+      assert.equal(run('hexLayer'), null);
+    }
+  });
+}
+
+test('animation clock maintains 60/45/30 fps pacing on a 60 Hz display', () => {
+  for (const [quality, fps] of [['high', 60], ['balanced', 45], ['low', 30]]) {
+    const { ctx, tick } = animationPage('pet');
+    let elapsed = 0, paints = 0;
+    const engine = ctx.JarvisRender.create({
+      resize() {}, draw(dt) { elapsed += dt; paints++; },
+    });
+    engine.configure({ render_quality: quality });
+    engine.start();
+    for (let i = 0; i <= 60; i++) tick(i * 1000 / 60);
+    assert.equal(paints, fps + 1);
+    assert.ok(Math.abs(elapsed - 60) < 0.001);
+  }
+});
+
+test('auto quality reacts to slow presentation, manual quality stays fixed', () => {
+  const { ctx, tick } = animationPage('immersive');
+  const engine = ctx.JarvisRender.create({ resize() {}, draw() {} });
+  engine.start();
+  for (let i = 0; i <= 30; i++) tick(50 * i);
+  assert.equal(engine.quality, 'low');
+  tick(1550);
+  assert.equal(ctx.document.body.dataset.quality, 'low');
+  for (let i = 1; i <= 90; i++) tick(1550 + i * 1000 / 30);
+  assert.equal(engine.quality, 'balanced');
+  engine.configure({ render_quality: 'high' });
+  for (let i = 0; i <= 30; i++) tick(5000 + 50 * i);
+  assert.equal(engine.quality, 'high');
+});
+
+test('particles follow the same path at 30 and 60 fps', () => {
+  const { ctx } = animationPage('pet');
+  const start = { x: 100, y: 120, vx: 0.16, vy: -0.2, life: 0, maxLife: 1 };
+  for (const state of ['idle', 'listening', 'thinking', 'speaking', 'waking']) {
+    const opts = { state, cx: 140, cy: 110, width: 280, height: 220, pet: true };
+    const fast = [{ ...start }], slow = [{ ...start }];
+    for (let i = 0; i < 60; i++) ctx.JarvisRender.stepParticles(fast, 1, opts);
+    for (let i = 0; i < 30; i++) ctx.JarvisRender.stepParticles(slow, 2, opts);
+    assert.deepEqual(fast, slow);
+  }
+});
+
+test('large displays cap canvas allocation even at high quality', () => {
+  const { ctx } = animationPage('immersive');
+  const canvas = {};
+  ctx.JarvisRender.fitCanvas(canvas, 3840, 2160, 'high');
+  assert.equal(canvas.width * canvas.height, 3840 * 2160);
+});
 
 function stream(text) {
   const bytes = new TextEncoder().encode(text);
