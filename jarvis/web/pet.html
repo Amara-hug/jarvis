@@ -656,6 +656,7 @@ async function checkServerHealth() {
 
 async function startWakeWordListening() {
   if (document.hidden || wakeWordCooldown ||
+      document.getElementById('petInputBar').classList.contains('visible') ||
       (currentState !== STATE.IDLE && currentState !== STATE.SPEAKING)) return;
   clearTimeout(wakeWordRestartTimeout);
   wakeWordRestartTimeout = null;
@@ -851,16 +852,7 @@ function activateMicFromHotkey() {
     setState(STATE.IDLE);
   }
   if (currentState === STATE.LISTENING) {
-    clearTimeout(commandStartTimeout);
-    commandStartTimeout = null;
-    if (commandRecognition) {
-      try { commandRecognition.abort(); } catch (e) {}
-      commandRecognition = null;
-    }
-    if (localSpeechMode === 'command') {
-      window.jarvisLocalSpeech.stop();
-      localSpeechMode = null;
-    }
+    stopPetListening();
     returnToIdle();
     return;
   }
@@ -879,15 +871,12 @@ function activateMicFromHotkey() {
 let commandRecognition = null;
 let commandRecognitionSession = 0;
 let commandRecognitionTimeout = null;
-let commandInterimTimeout = null;
 let petMicrophoneReady = false;
 const COMMAND_RECOGNITION_TIMEOUT_MS = 12000;
 
 function clearCommandRecognitionTimers() {
   clearTimeout(commandRecognitionTimeout);
-  clearTimeout(commandInterimTimeout);
   commandRecognitionTimeout = null;
-  commandInterimTimeout = null;
 }
 
 async function ensurePetMicrophoneAccess() {
@@ -932,7 +921,7 @@ async function ensurePetMicrophoneAccess() {
   }
 }
 
-function finishCommandRecognition(sessionId, text = '', notifyIfEmpty = false) {
+function finishCommandRecognition(sessionId, text = '') {
   if (sessionId !== commandRecognitionSession) return false;
   commandRecognitionSession++;
   clearCommandRecognitionTimers();
@@ -955,10 +944,6 @@ function finishCommandRecognition(sessionId, text = '', notifyIfEmpty = false) {
     return true;
   }
 
-  if (notifyIfEmpty) {
-    showPetNotification('没有听清，请靠近麦克风再试一次', 3500);
-    showPetText('没有听清，请再试一次');
-  }
   returnToIdle();
   return false;
 }
@@ -966,7 +951,9 @@ function finishCommandRecognition(sessionId, text = '', notifyIfEmpty = false) {
 function showPetVoiceError(error) {
   let message = '语音识别错误: ' + error;
   let duration = 4500;
-  if (error === 'not-allowed') {
+  if (error === 'local-engine') {
+    message = '本地语音识别暂时不可用，请重试';
+  } else if (error === 'not-allowed') {
     message = '麦克风权限被拒绝，请在系统设置中允许 Jarvis 使用麦克风';
     duration = 7000;
   } else if (error === 'audio-capture') {
@@ -987,47 +974,30 @@ function showPetVoiceError(error) {
 async function startCommandListening() {
   if (document.hidden) return;
   const sessionId = ++commandRecognitionSession;
-  let localText = '';
-  let localReady = false;
-  localSpeechMode = 'command';
-  const localStarted = await window.jarvisLocalSpeech.start('command', {
-    onPartial: text => {
-      if (sessionId !== commandRecognitionSession) return;
-      localText = text.trim();
-      if (localText) showPetText('识别到：' + localText);
-    },
-    onFinal: text => {
-      if (sessionId !== commandRecognitionSession) return;
-      localText = text.trim() || localText;
-      finishCommandRecognition(sessionId, localText, !localText);
-    },
-    onError: error => {
-      console.warn('Local command recognition error:', error);
-      if (localReady && sessionId === commandRecognitionSession) {
-        const committed = finishCommandRecognition(sessionId, localText, false);
-        if (!committed) showPetVoiceError('local-engine');
-      }
-    },
-    onEnd: () => {
-      if (localReady && sessionId === commandRecognitionSession) {
-        finishCommandRecognition(sessionId, localText, !localText);
+  const capture = window.jarvisChat.captureCommand({
+    isCurrent: () => sessionId === commandRecognitionSession,
+    preview: text => showPetText('识别到：' + text),
+    submit: text => finishCommandRecognition(sessionId, text),
+    review(text, error) {
+      if (text) {
+        stopPetListening();
+        const input = document.getElementById('petTextInput');
+        const hadDraft = Boolean(input.value);
+        if (!hadDraft) input.value = text;
+        document.getElementById('petInputBar').classList.add('visible');
+        input.focus();
+        showPetNotification(hadDraft ? '已保留原有草稿，语音未发送' : '未听完，Enter 发送，Esc 丢弃', 5000);
+      } else {
+        finishCommandRecognition(sessionId);
+        if (error !== 'aborted') showPetVoiceError(error);
       }
     },
   });
-  if (sessionId !== commandRecognitionSession || currentState !== STATE.LISTENING) {
-    if (localStarted && localSpeechMode === 'command') window.jarvisLocalSpeech.stop();
-    return;
-  }
+  localSpeechMode = 'command';
+  const localStarted = await capture.startLocal();
+  if (sessionId !== commandRecognitionSession || currentState !== STATE.LISTENING) return;
   if (localStarted) {
-    localReady = true;
-    commandRecognitionTimeout = setTimeout(() => {
-      if (sessionId === commandRecognitionSession) {
-        window.jarvisLocalSpeech.finish();
-        commandRecognitionTimeout = setTimeout(() => {
-          finishCommandRecognition(sessionId, localText, !localText);
-        }, 1000);
-      }
-    }, COMMAND_RECOGNITION_TIMEOUT_MS);
+    commandRecognitionTimeout = setTimeout(capture.timeout, COMMAND_RECOGNITION_TIMEOUT_MS);
     return;
   }
   localSpeechMode = null;
@@ -1056,64 +1026,8 @@ async function startCommandListening() {
 
   const rec = new SpeechRecognition();
   commandRecognition = rec;
-  let capturedText = '';
-  rec.continuous = false;
-  rec.interimResults = true;
-  rec.lang = 'zh-CN';
-  rec.maxAlternatives = 1;
-
-  rec.onresult = (event) => {
-    if (sessionId !== commandRecognitionSession) return;
-    let fullText = '';
-    let hasFinalResult = false;
-    for (let i = 0; i < event.results.length; i++) {
-      const result = event.results[i];
-      fullText += result[0]?.transcript || '';
-      if (result.isFinal) hasFinalResult = true;
-    }
-    capturedText = fullText.trim();
-    if (!capturedText) return;
-
-    showPetText('识别到：' + capturedText);
-    clearTimeout(commandInterimTimeout);
-    if (hasFinalResult) {
-      finishCommandRecognition(sessionId, capturedText);
-    } else {
-      commandInterimTimeout = setTimeout(() => {
-        try { rec.stop(); } catch (e) {
-          finishCommandRecognition(sessionId, capturedText);
-        }
-      }, 1100);
-    }
-  };
-
-  rec.onspeechend = () => {
-    if (sessionId !== commandRecognitionSession) return;
-    try { rec.stop(); } catch (e) {
-      finishCommandRecognition(sessionId, capturedText, !capturedText);
-    }
-  };
-
-  rec.onnomatch = () => finishCommandRecognition(sessionId, capturedText, true);
-
-  rec.onerror = (event) => {
-    if (sessionId !== commandRecognitionSession) return;
-    const error = event.error || 'unknown';
-    const committed = finishCommandRecognition(sessionId, capturedText, false);
-    if (!committed && error !== 'aborted') {
-      showPetVoiceError(error);
-    }
-  };
-
-  rec.onend = () => {
-    if (sessionId !== commandRecognitionSession) return;
-    finishCommandRecognition(sessionId, capturedText, !capturedText);
-  };
-
-  commandRecognitionTimeout = setTimeout(() => {
-    if (sessionId !== commandRecognitionSession) return;
-    finishCommandRecognition(sessionId, capturedText, !capturedText);
-  }, COMMAND_RECOGNITION_TIMEOUT_MS);
+  capture.attachBrowser(rec);
+  commandRecognitionTimeout = setTimeout(capture.timeout, COMMAND_RECOGNITION_TIMEOUT_MS);
 
   try {
     rec.start();
@@ -1733,6 +1647,7 @@ document.addEventListener('keydown', (e) => {
       bar.classList.remove('visible');
       document.getElementById('petTextInput').value = '';
       document.getElementById('petTextInput').blur();
+      if (currentState === STATE.IDLE) releaseCooldown(500);
       return;
     }
   }
@@ -1747,6 +1662,7 @@ document.addEventListener('keydown', (e) => {
 
   if (currentState === STATE.IDLE && window.jarvisChat.isTypingShortcut(e)) {
     e.preventDefault();
+    stopPetListening();
     const bar = document.getElementById('petInputBar');
     const input = document.getElementById('petTextInput');
     bar.classList.add('visible');
@@ -1762,11 +1678,7 @@ function sendPetText() {
   input.value = '';
   input.blur();
   document.getElementById('petInputBar').classList.remove('visible');
-  stopWakeWordListening();
-  if (commandRecognition) {
-    try { commandRecognition.abort(); } catch (e) {}
-    commandRecognition = null;
-  }
+  stopPetListening();
   processUserInput(text);
 }
 

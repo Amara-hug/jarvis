@@ -333,7 +333,9 @@ class LocalSpeechSession:
         while recognizer.is_ready(self.asr_stream):
             recognizer.decode_stream(self.asr_stream)
         result_getter = getattr(recognizer, "get_result_all", recognizer.get_result)
-        text = self._result_text(result_getter(self.asr_stream)) or self.last_partial
+        # Only the recognizer's final text can authorize sending the command.
+        # Clients already have the last partial for review when this is empty.
+        text = self._result_text(result_getter(self.asr_stream))
         return [{"type": "final", "text": text}]
 
 

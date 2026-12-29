@@ -71,6 +71,22 @@
     margin-bottom: 10px;
   }
 
+  .continuous-voice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 14px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .continuous-voice input { accent-color: var(--accent); }
+  .voice-status:not(:empty) {
+    color: var(--accent);
+    font-size: 12px;
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+  }
+
   .profile-list {
     flex: 1;
     overflow-y: auto;
@@ -385,13 +401,17 @@
 <aside class="sidebar">
   <div class="sidebar-header">
     <h1>JARVIS</h1>
-    <div class="subtitle">私人管家系统 v1.0</div>
+    <div class="subtitle">私人管家系统 v1.1.1</div>
   </div>
 
   <div class="sidebar-section">
     <h3>操作</h3>
     <button class="btn" onclick="clearMemory()">清除对话上下文</button>
     <button class="btn danger" onclick="refreshProfile()">刷新用户画像</button>
+    <label class="continuous-voice">
+      <input type="checkbox" id="continuousVoice" autocomplete="off">
+      语音提问后，播报完自动续听
+    </label>
   </div>
 
   <h3 style="padding:0 20px 8px;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:1px;">我的画像</h3>
@@ -422,6 +442,7 @@
   </div>
 
   <div class="chat-input-area">
+    <div class="voice-status" id="voiceStatus" role="status"></div>
     <div class="input-row">
       <button class="mic-btn" id="micBtn" title="语音输入" onclick="toggleMic()">🎤</button>
       <input type="text" id="userInput" placeholder="和 Jarvis 说点什么..." autofocus
@@ -440,77 +461,112 @@ const inputEl = document.getElementById('userInput');
 const sendBtn = document.getElementById('sendBtn');
 let isStreaming = false;
 let voiceEnabled = true;
-let isListening = false;
 let recognition = null;
-
-// ── Voice Recognition (STT) ─────────────────
-function initRecognition() {
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    alert('您的浏览器不支持语音识别。请使用 Chrome 或 Edge 浏览器。');
-    return null;
-  }
-  const rec = new SpeechRecognition();
-  rec.lang = 'zh-CN';
-  rec.interimResults = false;
-  rec.continuous = false;
-  rec.maxAlternatives = 1;
-
-  rec.onresult = (event) => {
-    const text = event.results[0][0].transcript.trim();
-    if (text) {
-      inputEl.value = text;
-      stopListening();
-      sendMessage();
-    }
-  };
-
-  rec.onerror = (event) => {
-    console.error('Speech recognition error:', event.error);
-    stopListening();
-    if (event.error === 'not-allowed') {
-      alert('请允许麦克风权限后重试。');
-    }
-  };
-
-  rec.onend = () => {
-    stopListening();
-  };
-
-  return rec;
-}
-
-function toggleMic() {
-  if (isListening) {
-    stopListening();
-    return;
-  }
-  if (isStreaming) return;
-
-  if (!recognition) {
-    recognition = initRecognition();
-    if (!recognition) return;
-  }
-
-  try {
-    recognition.start();
-    isListening = true;
-    document.getElementById('micBtn').classList.add('listening');
-    document.getElementById('micBtn').textContent = '🔴';
-    inputEl.placeholder = '正在聆听...';
-  } catch(e) {
-    console.error('Mic start error:', e);
-  }
-}
+let voiceGeneration = 0;
+let resumeTimer = null;
+let reviewingSpeech = false;
+const continuousVoice = document.getElementById('continuousVoice');
+const voiceStatus = document.getElementById('voiceStatus');
 
 function stopListening() {
-  isListening = false;
+  // Invalidate pending synthesis callbacks as well as queued timer callbacks.
+  voiceGeneration++;
+  clearTimeout(resumeTimer);
+  resumeTimer = null;
+  const active = recognition;
+  recognition = null;
+  try { active?.abort(); } catch {}
   const micBtn = document.getElementById('micBtn');
   micBtn.classList.remove('listening');
   micBtn.textContent = '🎤';
   inputEl.placeholder = '和 Jarvis 说点什么...';
-  try { recognition && recognition.stop(); } catch(e) {}
+  reviewingSpeech = false;
+  voiceStatus.textContent = '';
 }
+
+function canListen() {
+  return !document.hidden && document.hasFocus?.() !== false &&
+    !recognition && !isStreaming && !inputEl.value;
+}
+
+function startListening() {
+  if (!canListen()) return;
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    voiceStatus.textContent = '当前浏览器不支持语音识别，请使用文字输入。';
+    return;
+  }
+
+  stopListening();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  const rec = new SpeechRecognition();
+  recognition = rec;
+  const capture = window.jarvisChat.captureCommand({
+    isCurrent: () => recognition === rec,
+    preview: text => { voiceStatus.textContent = text; },
+    submit(text) {
+      if (inputEl.value) {
+        stopListening();
+        return;
+      }
+      inputEl.value = text;
+      sendMessage(true);
+    },
+    review(text, error) {
+      stopListening();
+      if (text && !inputEl.value) {
+        inputEl.value = text;
+        reviewingSpeech = true;
+        voiceStatus.textContent = '没有听完，请检查后按 Enter 发送，Esc 丢弃';
+        inputEl.focus();
+      } else if (error === 'not-allowed') {
+        voiceStatus.textContent = '请允许麦克风权限后重试。';
+      } else if (error !== 'aborted') {
+        voiceStatus.textContent = '没有听清，请再试一次。';
+      }
+    },
+  });
+  capture.attachBrowser(rec);
+  try {
+    rec.start();
+    const micBtn = document.getElementById('micBtn');
+    micBtn.classList.add('listening');
+    micBtn.textContent = '🔴';
+    inputEl.placeholder = '正在聆听...';
+  } catch {
+    stopListening();
+    voiceStatus.textContent = '麦克风启动失败，请稍后重试。';
+  }
+}
+
+function toggleMic() {
+  if (recognition) stopListening();
+  else if (inputEl.value) voiceStatus.textContent = '请先发送或清空输入框中的文字。';
+  else startListening();
+}
+
+function resumeAfterSpeech(generation) {
+  const allowed = () => generation === voiceGeneration && continuousVoice.checked &&
+    voiceEnabled && canListen();
+  if (!allowed()) return;
+  resumeTimer = setTimeout(() => {
+    if (allowed()) startListening();
+  }, 300);
+}
+
+continuousVoice.addEventListener('change', stopListening);
+inputEl.addEventListener('input', stopListening);
+inputEl.addEventListener('compositionstart', stopListening);
+inputEl.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+  if (reviewingSpeech) inputEl.value = '';
+  stopListening();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopListening();
+});
+window.addEventListener('blur', stopListening);
+window.addEventListener('pagehide', stopListening);
 
 // ── Voice Output (TTS) ──────────────────────
 function toggleVoice() {
@@ -525,7 +581,8 @@ function toggleVoice() {
     btn.textContent = '🔇';
     btn.title = '语音播报: 关';
     // 停止当前正在播放的语音
-    speechSynthesis.cancel();
+    stopListening();
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
   }
 }
 
@@ -580,10 +637,13 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ── Send Message ───────────────────────────
-async function sendMessage() {
+async function sendMessage(fromVoice = false) {
   const text = inputEl.value.trim();
   if (!text || isStreaming) return;
 
+  stopListening();
+  const generation = voiceGeneration;
+  const resume = fromVoice && continuousVoice.checked && voiceEnabled;
   inputEl.value = '';
   removeEmptyState();
   addMessage('user', text);
@@ -627,14 +687,8 @@ async function sendMessage() {
   refreshProfile();
   inputEl.focus();
 
-  // 语音播报 Jarvis 的回复，说完后自动继续听
-  if (fullText) {
-    speakText(fullText, () => {
-      // 语音播放完毕后自动开始聆听下一轮
-      if (voiceEnabled && !isStreaming) {
-        setTimeout(() => toggleMic(), 300);
-      }
-    });
+  if (fullText && generation === voiceGeneration) {
+    speakText(fullText, resume ? () => resumeAfterSpeech(generation) : null);
   }
 }
 
@@ -710,7 +764,7 @@ async function refreshProfile() {
         span.textContent = value;
         if (name === 'del') {
           span.title = '遗忘';
-          span.onclick = event => forgetProfile(profile.key, event);
+          span.onclick = event => forgetProfile(profile.id, event);
         }
         row.appendChild(span);
       }
@@ -719,13 +773,20 @@ async function refreshProfile() {
   } catch(e) {}
 }
 
-async function forgetProfile(key, event) {
+async function forgetProfile(id, event) {
   event.stopPropagation();
-  await fetch(`/api/profile/${encodeURIComponent(key)}`, {method: 'DELETE'});
-  refreshProfile();
+  try {
+    const response = await fetch('/api/profile/by-id/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (!response.ok && response.status !== 404) throw new Error('HTTP ' + response.status);
+    await refreshProfile();
+  } catch (error) {
+    alert('删除画像失败，' + error.message);
+  }
 }
 
 async function clearMemory() {
+  stopListening();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (!confirm('确定要清除对话上下文吗？')) return;
   try {
     const result = await fetch('/api/memory?conversation_id=' + WEB_CONVERSATION, {method: 'DELETE'});

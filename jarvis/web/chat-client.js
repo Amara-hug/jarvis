@@ -54,6 +54,70 @@ window.jarvisChat = (() => {
     return /^(?:(?:贾维斯|jarvis))?(?:请|帮我|请帮我)?(?:(?:打开|展开|放大|切换到?|进入)(?:贾维斯|jarvis)?(?:主界面|完整界面|沉浸(?:式)?(?:模式|界面)|全屏(?:模式|界面)?|控制台)|展开|全屏|放大)(?:吧)?$/i.test(command);
   }
 
+  // All three views share the same boundary between a preview and a command.
+  function captureCommand({ isCurrent, preview, submit, review }) {
+    let partial = '';
+    let settled = false;
+    const active = () => !settled && isCurrent() && !document.hidden;
+
+    function onPartial(text) {
+      if (!active() || !text.trim()) return;
+      partial = text.trim();
+      preview(partial);
+    }
+
+    function incomplete(error = 'no-speech') {
+      if (!active()) return;
+      settled = true;
+      review(partial, error);
+    }
+
+    function onFinal(text) {
+      if (!active()) return;
+      const command = text.trim();
+      if (!command) return incomplete();
+      settled = true;
+      submit(command);
+    }
+
+    async function startLocal() {
+      // Startup failures can still fall back to the browser. Once ready, a
+      // closed connection must never dispatch the last partial transcript.
+      let ready = false;
+      ready = await window.jarvisLocalSpeech.start('command', {
+        onPartial, onFinal,
+        onError() { if (ready) incomplete('local-engine'); },
+        onEnd() { if (ready) incomplete(); },
+      });
+      return ready;
+    }
+
+    function attachBrowser(rec) {
+      rec.lang = 'zh-CN';
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = event => {
+        const parts = Array.from(event.results);
+        const text = parts.map(part => part[0]?.transcript || '').join('');
+        if (parts.length && parts.every(part => part.isFinal && part[0]?.transcript?.trim())) {
+          onFinal(text);
+        } else {
+          onPartial(text);
+        }
+      };
+      rec.onspeechend = () => {
+        if (!active()) return;
+        try { rec.stop(); } catch { incomplete(); }
+      };
+      rec.onnomatch = () => incomplete('no-speech');
+      rec.onerror = event => incomplete(event.error);
+      rec.onend = () => incomplete();
+    }
+
+    return { startLocal, attachBrowser, timeout: () => incomplete() };
+  }
+
   // Start the first clause promptly. Keep subsequent chunks sentence-sized.
   function drainSpeech(queue, enqueue, flush) {
     while (queue.buffer) {
@@ -82,5 +146,5 @@ window.jarvisChat = (() => {
     }
   }
 
-  return { events, decide, isTypingShortcut, isExpandCommand, drainSpeech };
+  return { events, decide, isTypingShortcut, isExpandCommand, captureCommand, drainSpeech };
 })();
