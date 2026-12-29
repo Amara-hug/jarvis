@@ -1664,10 +1664,11 @@ let historyRevision = 0;
 async function clearHistory() {
   const revision = ++historyRevision;
   cancelActiveChat();
+  stopListening();
   stopAssistantSpeech();
   finishTypewriter(currentStreamingBubble);
   currentStreamingBubble?.classList.remove('streaming');
-  if (currentState !== STATE.LISTENING) setState(STATE.IDLE);
+  setState(STATE.IDLE);
   try {
     const result = await fetch('/api/memory?conversation_id=desktop', { method: 'DELETE' });
     if (!result.ok) throw new Error('HTTP ' + result.status);
@@ -1725,7 +1726,6 @@ let isListening = false;
 let recognition = null;
 let recognitionSession = 0;
 let recognitionTimeout = null;
-let interimCommitTimeout = null;
 let microphoneReady = false;
 let localSpeechMode = null;
 let lastResponse = '';
@@ -1756,9 +1756,7 @@ async function checkServerHealth() {
 
 function clearRecognitionTimers() {
   clearTimeout(recognitionTimeout);
-  clearTimeout(interimCommitTimeout);
   recognitionTimeout = null;
-  interimCommitTimeout = null;
 }
 
 async function ensureMicrophoneAccess() {
@@ -1803,7 +1801,7 @@ async function ensureMicrophoneAccess() {
   }
 }
 
-function finishRecognition(sessionId, text = '', notifyIfEmpty = false) {
+function finishRecognition(sessionId, text = '') {
   if (sessionId !== recognitionSession) return false;
   recognitionSession++;
   clearRecognitionTimers();
@@ -1824,12 +1822,12 @@ function finishRecognition(sessionId, text = '', notifyIfEmpty = false) {
   }
 
   if (currentState === STATE.LISTENING) setState(STATE.IDLE);
-  if (notifyIfEmpty) showNotification('没有听清，请靠近麦克风再试一次', 'warning', 3200);
   return false;
 }
 
 function voiceErrorMessage(error) {
   switch (error) {
+    case 'local-engine': return ['本地语音识别暂时不可用，请重试', 'warning', 4000];
     case 'not-allowed': return ['麦克风权限被拒绝，请在系统设置中允许 Jarvis 使用麦克风', 'error', 7000];
     case 'audio-capture': return ['没有检测到可用的麦克风', 'error', 5000];
     case 'network': return ['语音识别服务连接失败，请检查网络；也可以直接键盘输入', 'error', 6000];
@@ -1850,47 +1848,31 @@ async function startListening() {
   const sessionId = ++recognitionSession;
   isListening = true;
   setState(STATE.LISTENING);
-  let localText = '';
-  let localReady = false;
-  localSpeechMode = 'command';
-  const localStarted = await window.jarvisLocalSpeech.start('command', {
-    onPartial: text => {
-      if (sessionId !== recognitionSession) return;
-      localText = text.trim();
-      if (localText) document.getElementById('hint').textContent = '识别到：' + localText;
-    },
-    onFinal: text => {
-      if (sessionId !== recognitionSession) return;
-      localText = text.trim() || localText;
-      finishRecognition(sessionId, localText, !localText);
-    },
-    onError: error => {
-      console.warn('Local command recognition error:', error);
-      if (localReady && sessionId === recognitionSession) {
-        const committed = finishRecognition(sessionId, localText, false);
-        if (!committed) showNotification('本地语音识别暂时不可用', 'warning', 4000);
-      }
-    },
-    onEnd: () => {
-      if (localReady && sessionId === recognitionSession) {
-        finishRecognition(sessionId, localText, !localText);
+  const capture = window.jarvisChat.captureCommand({
+    isCurrent: () => sessionId === recognitionSession && isListening,
+    preview: text => { document.getElementById('hint').textContent = '识别到：' + text; },
+    submit: text => finishRecognition(sessionId, text),
+    review(text, error) {
+      finishRecognition(sessionId);
+      if (text) {
+        const input = document.getElementById('textInput');
+        const hadDraft = Boolean(input.value);
+        if (!hadDraft) input.value = text;
+        document.getElementById('textBar').classList.add('visible');
+        document.body.classList.add('text-entry');
+        input.focus();
+        showNotification(hadDraft ? '已保留原有草稿，语音未发送' : '没有听完，请检查后按 Enter 发送，Esc 丢弃', 'warning', 5000);
+      } else if (error !== 'aborted') {
+        const [message, type, duration] = voiceErrorMessage(error);
+        showNotification(message, type, duration);
       }
     },
   });
-  if (sessionId !== recognitionSession || !isListening) {
-    if (localStarted && localSpeechMode === 'command') window.jarvisLocalSpeech.stop();
-    return;
-  }
+  localSpeechMode = 'command';
+  const localStarted = await capture.startLocal();
+  if (sessionId !== recognitionSession || !isListening) return;
   if (localStarted) {
-    localReady = true;
-    recognitionTimeout = setTimeout(() => {
-      if (sessionId === recognitionSession) {
-        window.jarvisLocalSpeech.finish();
-        recognitionTimeout = setTimeout(() => {
-          finishRecognition(sessionId, localText, !localText);
-        }, 1000);
-      }
-    }, RECOGNITION_TIMEOUT_MS);
+    recognitionTimeout = setTimeout(capture.timeout, RECOGNITION_TIMEOUT_MS);
     return;
   }
   localSpeechMode = null;
@@ -1919,68 +1901,8 @@ async function startListening() {
 
   const rec = new SpeechRecognition();
   recognition = rec;
-  let capturedText = '';
-  rec.lang = 'zh-CN';
-  rec.interimResults = true;
-  rec.continuous = false;
-  rec.maxAlternatives = 1;
-
-  rec.onresult = (event) => {
-    if (sessionId !== recognitionSession) return;
-    let fullText = '';
-    let hasFinalResult = false;
-    for (let i = 0; i < event.results.length; i++) {
-      const result = event.results[i];
-      const transcript = result[0]?.transcript || '';
-      fullText += transcript;
-      if (result.isFinal) hasFinalResult = true;
-    }
-    capturedText = fullText.trim();
-    if (!capturedText) return;
-
-    document.getElementById('hint').textContent = '识别到：' + capturedText;
-    clearTimeout(interimCommitTimeout);
-    if (hasFinalResult) {
-      finishRecognition(sessionId, capturedText);
-    } else {
-      // Edge/WebView2 sometimes ends a short utterance without promoting its
-      // interim transcript to final. Stop after a short silence and keep it.
-      interimCommitTimeout = setTimeout(() => {
-        try { rec.stop(); } catch (e) {
-          finishRecognition(sessionId, capturedText);
-        }
-      }, 1100);
-    }
-  };
-
-  rec.onspeechend = () => {
-    if (sessionId !== recognitionSession) return;
-    try { rec.stop(); } catch (e) {
-      finishRecognition(sessionId, capturedText, !capturedText);
-    }
-  };
-
-  rec.onnomatch = () => finishRecognition(sessionId, capturedText, true);
-
-  rec.onerror = (event) => {
-    if (sessionId !== recognitionSession) return;
-    const error = event.error || 'unknown';
-    const committed = finishRecognition(sessionId, capturedText, false);
-    if (!committed && error !== 'aborted') {
-      const [message, type, duration] = voiceErrorMessage(error);
-      showNotification(message, type, duration);
-    }
-  };
-
-  rec.onend = () => {
-    if (sessionId !== recognitionSession) return;
-    finishRecognition(sessionId, capturedText, !capturedText);
-  };
-
-  recognitionTimeout = setTimeout(() => {
-    if (sessionId !== recognitionSession) return;
-    finishRecognition(sessionId, capturedText, !capturedText);
-  }, RECOGNITION_TIMEOUT_MS);
+  capture.attachBrowser(rec);
+  recognitionTimeout = setTimeout(capture.timeout, RECOGNITION_TIMEOUT_MS);
 
   try {
     rec.start();
@@ -2214,8 +2136,12 @@ function interruptAssistantSpeech() {
   stopAssistantSpeech();
   setState(STATE.IDLE);
   showNotification('已暂停播报，正在听你说话', 'info', 2400);
+  const interrupted = interruptRecognitionSession;
+  const command = recognitionSession;
   setTimeout(() => {
-    if (currentState === STATE.IDLE) startListening();
+    if (interrupted !== interruptRecognitionSession || command !== recognitionSession) return;
+    if (currentState === STATE.IDLE && voiceEnabled && !document.hidden &&
+        !document.getElementById('textBar').classList.contains('visible')) startListening();
   }, 240);
 }
 
@@ -2241,6 +2167,7 @@ function toggleVoice() {
   } else {
     btn.textContent = 'MUTE';
     btn.classList.add('muted');
+    stopListening();
     stopAssistantSpeech();
     if (currentState === STATE.SPEAKING) setState(STATE.IDLE);
   }
@@ -2978,6 +2905,7 @@ async function saveSettings() {
     });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     if (!settings.voice_enabled) {
+      stopListening();
       stopAssistantSpeech();
       if (currentState === STATE.SPEAKING && !activeChatRequestId) setState(STATE.IDLE);
     }

@@ -14,8 +14,10 @@ function element() {
     },
     get firstElementChild() { return this.children[0]; },
     appendChild(node) { this.children.push(node); node.parentNode = this; },
+    replaceChildren() { this.children = []; },
     remove() { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); },
     focus() {}, blur() {}, getContext() { return {}; },
+    addEventListener(type, fn) { this['on' + type] = fn; },
   };
 }
 
@@ -34,7 +36,8 @@ function page(name) {
       addEventListener(type, fn) { handlers[type] = fn; },
       querySelector() { return null; },
     },
-    addEventListener() {}, setInterval() {}, clearInterval() {}, clearTimeout() {},
+    addEventListener(type, fn) { handlers[type] = fn; },
+    setInterval() {}, clearInterval() {}, clearTimeout() {},
     setTimeout() {
       if (++scheduled > 200) throw new Error('Unexpected timer loop');
       return scheduled;
@@ -222,3 +225,252 @@ test('stopping during a speech status check never requests a microphone', async 
   assert.equal(await task, false);
   assert.equal(requested, false);
 });
+
+// Feed recognizer events directly. Never request hardware or execute tools.
+function result(transcript, isFinal) {
+  return { 0: { transcript }, isFinal };
+}
+
+async function commandPage(name, browser = false) {
+  const { ctx, byId, handlers } = page(name);
+  const pet = name === 'pet';
+  const sent = [], timers = new Map();
+  let local, rec;
+  ctx.console = { ...console, warn() {} };
+  ctx.processUserInput = text => sent.push(text);
+  ctx.expandToImmersive = () => sent.push('expand');
+  ctx.setState = state => {
+    ctx.nextState = state;
+    vm.runInContext('currentState = nextState', ctx);
+  };
+  ctx.setTimeout = (fn, delay) => {
+    if (delay === 80) fn();
+    else timers.set(delay, fn);
+    return delay;
+  };
+  ctx.clearTimeout = id => timers.delete(id);
+  ctx.jarvisLocalSpeech.start = async (_, callbacks) => {
+    local = callbacks;
+    return !browser;
+  };
+  ctx.ensurePetMicrophoneAccess = ctx.ensureMicrophoneAccess = async () => true;
+  ctx.SpeechRecognition = class {
+    start() { rec = this; }
+    stop() {}
+    abort() {}
+  };
+  if (pet) {
+    vm.runInContext('currentState = STATE.LISTENING', ctx);
+    await ctx.startCommandListening();
+  } else {
+    await ctx.startListening();
+  }
+  return { ctx, handlers, sent, local, rec, timers,
+    input: byId(pet ? 'petTextInput' : 'textInput'),
+    bar: byId(pet ? 'petInputBar' : 'textBar') };
+}
+
+for (const name of ['pet', 'immersive']) {
+  for (const event of ['onError', 'onEnd', 'onFinal', 'timeout']) {
+    test(name + ' keeps unfinished commands editable on ' + event, async () => {
+      const { local, sent, input, bar, ctx, timers } = await commandPage(name);
+      local.onPartial('打开浏览器');
+      if (event === 'timeout') timers.get(12000)();
+      else local[event]('');
+      local.onFinal('展开完整界面'); // stale callback
+      assert.deepEqual(sent, []);
+      assert.ok(bar.classList.contains('visible'));
+      assert.equal(input.value, '打开浏览器');
+      input.value = '打开计算器';
+      if (name === 'pet') ctx.sendPetText();
+      else ctx.sendText();
+      assert.deepEqual(sent, ['打开计算器']);
+    });
+  }
+
+  test(name + ' accepts a final once and ignores hidden callbacks', async () => {
+    const normal = await commandPage(name);
+    normal.local.onPartial('打开');
+    normal.local.onFinal('打开计算器');
+    normal.local.onEnd();
+    assert.deepEqual(normal.sent, ['打开计算器']);
+    const hidden = await commandPage(name);
+    hidden.local.onPartial('打开浏览器');
+    hidden.ctx.document.hidden = true;
+    hidden.handlers.visibilitychange();
+    hidden.local.onFinal('打开浏览器');
+    assert.deepEqual(hidden.sent, []);
+    assert.equal(hidden.input.value, '');
+  });
+
+  test(name + ' browser fallback never promotes mixed or interrupted results', async () => {
+    const { rec, sent, input, handlers } = await commandPage(name, true);
+    rec.onresult({ results: [result('打开', true), result('浏览器', false)] });
+    rec.onerror({ error: 'network' });
+    rec.onend();
+    assert.deepEqual(sent, []);
+    assert.equal(input.value, '打开浏览器');
+    handlers.keydown({ key: 'Escape' });
+    assert.equal(input.value, '');
+    assert.deepEqual(sent, []);
+  });
+
+  test(name + ' preserves a typed draft on interruption', async () => {
+    const { local, input, sent } = await commandPage(name);
+    input.value = '已有文字';
+    local.onPartial('展开完整界面');
+    local.onEnd();
+    assert.equal(input.value, '已有文字');
+    assert.deepEqual(sent, []);
+  });
+
+  test(name + ' accepts a fully final fallback utterance', async () => {
+    const { rec, sent } = await commandPage(name, true);
+    rec.onresult({ results: [result('打开', true), result('计算器', true)] });
+    rec.onend();
+    assert.deepEqual(sent, ['打开计算器']);
+  });
+}
+
+test('web keeps an interrupted transcript as a draft and ignores a late final', () => {
+  const { ctx, input, recognizers, callbacks } = webVoice();
+  ctx.toggleMic();
+  const rec = recognizers[0];
+  rec.onresult({ results: [result('打开', true), result('浏览器', false)] });
+  rec.onend();
+  rec.onresult({ results: [result('打开浏览器', true)] });
+  assert.equal(input.value, '打开浏览器');
+  assert.equal(callbacks.length, 0);
+  input.onkeydown({ key: 'Escape' });
+  assert.equal(input.value, '');
+});
+
+test('web does not restart after a late playback callback or an old recognizer result', async () => {
+  const { ctx, recognizers, continuous, callbacks, tick, input } = webVoice();
+  continuous.checked = true;
+  ctx.toggleMic();
+  const old = recognizers[0];
+  old.onresult({ results: [result('你好', true)] });
+  await new Promise(resolve => setImmediate(resolve));
+  ctx.toggleVoice();
+  ctx.toggleVoice();
+  callbacks.pop()();
+  tick();
+  assert.equal(recognizers.length, 1);
+  ctx.toggleMic();
+  old.onresult({ results: [result('打开应用', true)] });
+  assert.equal(input.value, '');
+  assert.ok(!recognizers[1].aborted);
+});
+
+test('web forget action targets the selected ID even for identical keys', async () => {
+  const { ctx, byId } = page('index');
+  const profiles = ['habit', 'goal'].map((category, i) => ({
+    id: 'row-' + i, category, key: '时间', confidence: 0.5, value: '早上',
+  }));
+  const deleted = [];
+  ctx.fetch = async (url, opts) => {
+    if (opts?.method === 'DELETE') deleted.push(url);
+    return { ok: true, json: async () => ({ profiles }) };
+  };
+  await ctx.refreshProfile();
+  const row = byId('profileList').children[1];
+  await row.children.find(node => node.className === 'del').onclick({ stopPropagation() {} });
+  assert.deepEqual(deleted, ['/api/profile/by-id/row-1']);
+});
+
+test('immersive release of the microphone cancels delayed interruption listening', () => {
+  for (const action of ['mute', 'hide']) {
+    const { ctx, handlers } = page('immersive');
+    let resume, starts = 0;
+    ctx.setTimeout = (fn, ms) => { if (ms === 240) resume = fn; };
+    ctx.startListening = () => { starts++; };
+    vm.runInContext('currentState = STATE.SPEAKING; interruptAssistantSpeech()', ctx);
+    if (action === 'mute') {
+      ctx.toggleVoice();
+      ctx.toggleVoice();
+    } else {
+      ctx.document.hidden = true;
+      handlers.visibilitychange();
+      ctx.document.hidden = false;
+    }
+    resume();
+    assert.equal(starts, 0);
+  }
+});
+
+function webVoice() {
+  const { ctx, byId, handlers } = page('index');
+  const recognizers = [], callbacks = [], timers = [];
+  ctx.removeEmptyState = ctx.refreshProfile = () => {};
+  ctx.addMessage = () => ({ querySelector: element });
+  ctx.speakText = (_, onEnd) => callbacks.push(onEnd);
+  ctx.speechSynthesis = { cancel() {} };
+  ctx.confirm = () => true;
+  ctx.fetch = async url => url === '/api/chat'
+    ? stream('event: done\ndata: {"text":"收到"}\n\n') : { ok: true };
+  ctx.setTimeout = fn => timers.push(fn);
+  ctx.SpeechRecognition = class {
+    start() { recognizers.push(this); }
+    abort() { this.aborted = true; }
+    stop() {}
+  };
+  const continuous = byId('continuousVoice');
+  const input = byId('userInput');
+  async function ask() {
+    ctx.toggleMic();
+    recognizers.at(-1).onresult({ results: [result('你好', true)] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(callbacks.length, 1);
+    callbacks.pop()?.();
+  }
+  // Exercise even callbacks that were already dispatched at cancellation.
+  function tick() { timers.splice(0).forEach(fn => fn()); }
+  return { ctx, input, handlers, recognizers, continuous, ask, tick, callbacks };
+}
+
+test('web typing never requests a microphone even with continuation enabled', async () => {
+  const { input, ctx, callbacks, continuous, tick, recognizers } = webVoice();
+  continuous.checked = true;
+  input.value = '文字';
+  await ctx.sendMessage();
+  callbacks.pop()?.();
+  tick();
+  assert.equal(recognizers.length, 0);
+});
+
+test('web requires opt-in to continue and stops listening when hidden', async () => {
+  const { ctx, ask, continuous, handlers, tick, recognizers } = webVoice();
+  await ask();
+  tick();
+  assert.equal(recognizers.length, 1);
+  continuous.checked = true;
+  await ask();
+  tick();
+  assert.equal(recognizers.length, 3);
+  ctx.document.hidden = true;
+  handlers.visibilitychange();
+  assert.ok(recognizers.at(-1).aborted);
+  ctx.toggleMic();
+  assert.equal(recognizers.length, 3);
+});
+
+for (const reason of ['mute', 'hide', 'clear', 'typing', 'disable', 'blur']) {
+  test('web cancels pending voice continuation on ' + reason, async () => {
+    const { ctx, input, handlers, ask, continuous, tick, recognizers } = webVoice();
+    continuous.checked = true;
+    await ask();
+    if (reason === 'mute') ctx.toggleVoice();
+    if (reason === 'hide') {
+      ctx.document.hidden = true;
+      handlers.visibilitychange();
+      ctx.document.hidden = false;
+    }
+    if (reason === 'clear') await ctx.clearMemory();
+    if (reason === 'typing') input.value = '草稿';
+    if (reason === 'disable') continuous.checked = false;
+    if (reason === 'blur') handlers.blur();
+    tick();
+    assert.equal(recognizers.length, 1);
+  });
+}

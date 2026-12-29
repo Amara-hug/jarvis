@@ -181,7 +181,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         state = server._ConversationState()
         server._states["test"] = state
         persona.extract_memories.return_value = {"detected": "excited", "extractions": []}
-        server._analyze_turn("test", state, 1, "我喜欢篮球", "好的")
+        server._analyze_turn("test", state, 1, "我喜欢篮球", "好的", self.db.reserve_profile_revision())
         self.assertEqual(state.emotion, "excited")
         persona.detect_emotion.assert_not_called()
         persona.extract_memories.assert_called_once()
@@ -213,6 +213,62 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.client.get("/api/reminders/check") for _ in range(2)
         ])
         self.assertEqual(sum(len(r.json()["reminders"]) for r in responses), 1)
+
+    async def test_forget_by_id_only_removes_selected_record(self):
+        first = self.db.upsert_profile("habit", "时间", "早上")
+        second = self.db.upsert_profile("goal", "时间", "晚上")
+        response = await self.client.delete("/api/profile/时间")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(len(self.db.get_all_active_profiles()), 2)
+        response = await self.client.delete(f"/api/profile/by-id/{second}")
+        self.assertEqual(response.json()["status"], "ok")
+        self.assertEqual(self.db.get_profile("habit", "时间")["id"], first)
+        self.assertIsNone(self.db.get_profile("goal", "时间"))
+        self.assertEqual((await self.client.delete(f"/api/profile/by-id/{second}")).status_code, 404)
+        self.assertEqual((await self.client.delete("/api/profile/时间")).json()["status"], "ok")
+        self.assertEqual(self.db.get_all_active_profiles(), [])
+
+    async def test_older_extraction_cannot_overwrite_newer_profile(self):
+        # The two views share one profile. Complete the newer analysis first.
+        started, release = threading.Event(), threading.Event()
+        old = {"category": "preference", "key": "称呼", "value": "小王"}
+        new = {**old, "value": "小李"}
+        def extract(user, _):
+            if "小王" in user:
+                started.set()
+                if not release.wait(5):
+                    return {}
+                return {"extractions": [old, {**old, "key": "饮料", "value": "茶"}]}
+            return {"extractions": [new]}
+
+        persona.extract_memories.side_effect = extract
+        try:
+            await self.chat("记住叫我小王", "one", "desktop")
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
+            await self.chat("记住改叫我小李", "two", "default")
+            # One worker is blocked, so this barrier runs after the new analysis.
+            await asyncio.get_running_loop().run_in_executor(server._background_executor, lambda: None)
+            self.assertEqual(self.db.get_profile("preference", "称呼")["value"], "小李")
+        finally:
+            release.set()
+            await asyncio.to_thread(server._background_executor.shutdown)
+        self.assertEqual(self.db.get_profile("preference", "称呼")["value"], "小李")
+        self.assertEqual(self.db.get_profile("preference", "饮料")["value"], "茶")
+
+    async def test_forget_during_chat_prevents_late_recreation(self):
+        record = self.db.upsert_profile("preference", "称呼", "小王")
+        persona.extract_memories.return_value = {"extractions": [
+            {"category": "preference", "key": "称呼", "value": "小王"},
+        ]}
+        response = await server.chat(server.ChatRequest(message="记住叫我小王"), AsyncMock())
+        stream = response.body_iterator
+        self.assertIn("event: meta", await anext(stream))
+        result = await self.client.delete(f"/api/profile/by-id/{record}")
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("event: done", "".join([part async for part in stream]))
+        await asyncio.to_thread(server._background_executor.shutdown)
+        persona.extract_memories.assert_called_once()
+        self.assertIsNone(self.db.get_profile("preference", "称呼"))
 
     async def test_auto_tts_reports_actual_fallback_format(self):
         self.replace(config, "TTS_BACKEND", "auto")

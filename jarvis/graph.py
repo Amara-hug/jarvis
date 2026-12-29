@@ -29,11 +29,13 @@ class ConversationState(TypedDict):
     emotion: str | None
     system_prompt: str | None
     response_text: str | None
+    profile_revision: int
 
 
 def load_context(state: ConversationState) -> ConversationState:
     """加载上下文: 检测情绪 + 构建系统提示词."""
     last_message = state["messages"][-1]["content"]
+    state["profile_revision"] = long_term.reserve_profile_revision()
     emotion_result = detect_emotion(last_message)
     state["emotion"] = emotion_result.get("detected", "neutral")
     state["system_prompt"] = build_system_prompt(state["emotion"])
@@ -72,7 +74,7 @@ def save_memory(state: ConversationState) -> ConversationState:
     # 提取并保存长期记忆
     last_user_msg = messages[-1]["content"]
     extractions = extract_memories(last_user_msg, response)
-    save_extracted_memories(extractions, conv_id)
+    save_extracted_memories(extractions, conv_id, revision=state["profile_revision"])
 
     return state
 

@@ -136,14 +136,14 @@ def extract_memories(user_message: str, assistant_response: str) -> dict:
         return {"extractions": [], "topics": [], "mood_summary": ""}
 
 
-def save_extracted_memories(extraction_result: dict, conversation_id: str):
+def save_extracted_memories(extraction_result: dict, conversation_id: str, *, revision: int):
     """将提取的信息写入长期记忆."""
     for ext in extraction_result.get("extractions", []):
         long_term.upsert_profile(
             category=ext["category"],
             key=ext["key"],
             value=ext["value"],
-            confidence=0.5,
+            confidence=0.5, revision=revision,
         )
 
     if extraction_result.get("topics"):
