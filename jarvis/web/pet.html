@@ -294,6 +294,7 @@
   <div class="pet-approval-actions"><button onclick="decideToolApproval(false)">拒绝</button><button class="approve" onclick="decideToolApproval(true)">允许一次</button></div>
 </div>
 
+<script src="/static/chat-client.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>
 // ============================================================
@@ -567,6 +568,33 @@ function setState(newState) {
   }
 }
 
+function updatePetStatus(status, round) {
+  const stateLabel = document.getElementById('petStateLabel');
+  if (!stateLabel) return;
+  if (round) {
+    stateLabel.textContent = 'AGENT LOOP ' + round.round + '/' + round.max;
+    showPetText('正在多步执行 (' + round.round + '/' + round.max + ')');
+    return;
+  }
+  switch (status) {
+    case 'thinking':
+      stateLabel.textContent = 'PROCESSING';
+      break;
+    case 'generating':
+      stateLabel.textContent = 'COMPOSING';
+      break;
+    default:
+      if (status && status.startsWith('tool:')) {
+        const name = status.slice(5);
+        stateLabel.textContent = 'EXEC: ' + name.toUpperCase();
+        showPetText('正在执行: ' + name);
+      } else if (status) {
+        stateLabel.textContent = status.toUpperCase();
+      }
+      break;
+  }
+}
+
 // ── Chime ───────────────────────────────────
 function playChime() {
   try {
@@ -627,7 +655,7 @@ async function checkServerHealth() {
 }
 
 async function startWakeWordListening() {
-  if (wakeWordCooldown ||
+  if (document.hidden || wakeWordCooldown ||
       (currentState !== STATE.IDLE && currentState !== STATE.SPEAKING)) return;
   clearTimeout(wakeWordRestartTimeout);
   wakeWordRestartTimeout = null;
@@ -812,7 +840,7 @@ function onWakeWordDetected() {
   queueCommandListening(420);
 }
 
-let lastMicHotkeyAt = 0;
+let lastMicHotkeyAt = -Infinity;
 function activateMicFromHotkey() {
   const now = performance.now();
   if (now - lastMicHotkeyAt < 1200) return;
@@ -919,7 +947,7 @@ function finishCommandRecognition(sessionId, text = '', notifyIfEmpty = false) {
 
   const cleanText = text.replace(/\s+/g, ' ').trim();
   if (cleanText) {
-    if (/(打开|展开|放大|全屏|切换)/.test(cleanText)) {
+    if (window.jarvisChat.isExpandCommand(cleanText)) {
       expandToImmersive();
     } else {
       processUserInput(cleanText);
@@ -957,6 +985,7 @@ function showPetVoiceError(error) {
 }
 
 async function startCommandListening() {
+  if (document.hidden) return;
   const sessionId = ++commandRecognitionSession;
   let localText = '';
   let localReady = false;
@@ -993,7 +1022,10 @@ async function startCommandListening() {
     localReady = true;
     commandRecognitionTimeout = setTimeout(() => {
       if (sessionId === commandRecognitionSession) {
-        finishCommandRecognition(sessionId, localText, !localText);
+        window.jarvisLocalSpeech.finish();
+        commandRecognitionTimeout = setTimeout(() => {
+          finishCommandRecognition(sessionId, localText, !localText);
+        }, 1000);
       }
     }, COMMAND_RECOGNITION_TIMEOUT_MS);
     return;
@@ -1327,37 +1359,23 @@ async function playSpeechEntry(entry, queue) {
 function enqueueSpeechSegment(queue, rawText) {
   const text = cleanSpeechSegment(rawText);
   if (!text || queue.sessionId !== speechPlaybackSession) return;
-  const result = prepareSpeechSegment(text, queue.sessionId)
-    .then(entry => ({ entry, error: null }))
-    .catch(error => ({ entry: null, error }));
-  queue.entries.push(result);
+  queue.entries.push({ text, prepared: null });
+  prefetchSpeech(queue);
   pumpSpeechQueue(queue);
 }
 
+function prefetchSpeech(queue) {
+  // Keep only the current sentence and the next one in flight.
+  for (const item of queue.entries.slice(0, 2)) {
+    if (item.prepared) continue;
+    item.prepared = prepareSpeechSegment(item.text, queue.sessionId)
+      .then(entry => ({ entry, error: null }))
+      .catch(error => ({ entry: null, error }));
+  }
+}
+
 function drainSpeechBuffer(queue, flush = false) {
-  while (queue.buffer) {
-    const boundary = queue.buffer.match(/[。！？!?；;\n]|[.](?=\s|$)/);
-    if (boundary?.index !== undefined) {
-      const end = boundary.index + boundary[0].length;
-      enqueueSpeechSegment(queue, queue.buffer.slice(0, end));
-      queue.buffer = queue.buffer.slice(end);
-      continue;
-    }
-    if (queue.buffer.length >= 110) {
-      const windowText = queue.buffer.slice(0, 100);
-      const commas = [...windowText.matchAll(/[，,、：:]/g)];
-      const preferred = commas.filter(item => item.index >= 48).pop();
-      const end = preferred ? preferred.index + 1 : 88;
-      enqueueSpeechSegment(queue, queue.buffer.slice(0, end));
-      queue.buffer = queue.buffer.slice(end);
-      continue;
-    }
-    break;
-  }
-  if (flush && queue.buffer) {
-    enqueueSpeechSegment(queue, queue.buffer);
-    queue.buffer = '';
-  }
+  window.jarvisChat.drainSpeech(queue, enqueueSpeechSegment, flush);
 }
 
 async function pumpSpeechQueue(queue) {
@@ -1365,10 +1383,13 @@ async function pumpSpeechQueue(queue) {
   queue.pumping = true;
   try {
     while (queue.sessionId === speechPlaybackSession && queue.entries.length) {
-      const result = await queue.entries.shift();
+      const result = await queue.entries[0].prepared;
       if (queue.sessionId !== speechPlaybackSession) return;
       if (result.error) throw result.error;
       await playSpeechEntry(result.entry, queue);
+      if (queue.sessionId !== speechPlaybackSession) return;
+      queue.entries.shift();
+      prefetchSpeech(queue);
     }
     if (queue.closed && queue.sessionId === speechPlaybackSession && !queue.entries.length) {
       finishAssistantSpeech(queue.sessionId, queue.onEnd);
@@ -1377,7 +1398,8 @@ async function pumpSpeechQueue(queue) {
     if (queue.sessionId === speechPlaybackSession) {
       console.error('Jarvis TTS playback unavailable:', error);
       showPetNotification('Jarvis 本地语音暂时不可用，请检查系统语音设置', 5200);
-      finishAssistantSpeech(queue.sessionId, queue.onEnd);
+      // Text may still be streaming. Let finish() restore idle in that case.
+      finishAssistantSpeech(queue.sessionId, queue.closed ? queue.onEnd : null);
     }
   } finally {
     queue.pumping = false;
@@ -1420,8 +1442,12 @@ function createStreamingSpeech(onEnd, onStart) {
       drainSpeechBuffer(queue);
     },
     finish() {
-      if (queue.closed || queue.sessionId !== speechPlaybackSession) return;
+      if (queue.closed) return;
       queue.closed = true;
+      if (queue.sessionId !== speechPlaybackSession) {
+        if (!activeSpeechQueue && onEnd) onEnd();
+        return;
+      }
       drainSpeechBuffer(queue, true);
       pumpSpeechQueue(queue);
     },
@@ -1453,7 +1479,7 @@ function cancelActiveChat() {
   activeChatController = null;
   activeChatRequestId = null;
   if (requestId) {
-    fetch('/api/chat/' + encodeURIComponent(requestId) + '/cancel', {
+    fetch('/api/chat/' + encodeURIComponent(requestId) + '/cancel?conversation_id=desktop', {
       method: 'POST',
       keepalive: true,
     }).catch(() => {});
@@ -1483,11 +1509,7 @@ async function decideToolApproval(approved) {
   dismissToolApproval();
   if (!approval?.approval_id) return;
   try {
-    const resp = await fetch('/api/approvals/' + encodeURIComponent(approval.approval_id), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ approved: Boolean(approved) }),
-    });
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    await window.jarvisChat.decide(approval, approved);
     showPetNotification(approved ? '已授权一次' : '已拒绝敏感操作', 2600);
   } catch (error) {
     showPetNotification('确认提交失败', 3200);
@@ -1536,51 +1558,38 @@ async function processUserInput(text) {
 
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let currentEvent = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('event: ')) {
-            currentEvent = line.slice(7).trim();
-          } else if (line.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (currentEvent === 'text') {
-                if (!startedSpeaking) {
-                  setState(STATE.SPEAKING);
-                  startedSpeaking = true;
-                }
-                receivedAnyText = true;
-                fullText += data.text;
-                speechStream.push(data.text);
-                showPetText(fullText.slice(-80));
-              } else if (currentEvent === 'error') {
-                fullText = '出了点问题: ' + data.message;
-                receivedAnyText = true;
-                speechStream.push(fullText);
-                showPetText(fullText);
-              } else if (currentEvent === 'approval') {
-                handleToolApproval(data);
-              } else if (currentEvent === 'cancelled') {
-                throw new DOMException('Chat cancelled', 'AbortError');
-              }
-            } catch (parseErr) {
-              if (parseErr?.name === 'AbortError') throw parseErr;
-            }
+      for await (const [event, data] of window.jarvisChat.events(resp)) {
+        if (chatController.signal.aborted || activeChatRequestId !== requestId) return;
+        if (event === 'text') {
+          if (!startedSpeaking) {
+            setState(STATE.SPEAKING);
+            startedSpeaking = true;
           }
+          receivedAnyText = true;
+          fullText += data.text;
+          speechStream.push(data.text);
+          showPetText(fullText.slice(-80));
+        } else if (event === 'error') {
+          fullText = '出了点问题: ' + data.message;
+          receivedAnyText = true;
+          speechStream.push(fullText);
+          showPetText(fullText);
+        } else if (event === 'approval') {
+          handleToolApproval(data);
+        } else if (event === 'status') {
+          updatePetStatus(data.state);
+        } else if (event === 'round') {
+          updatePetStatus(null, data);
+        } else if (event === 'cancelled') {
+          throw new DOMException('Chat cancelled', 'AbortError');
+        } else if (event === 'done' && data.text && data.text !== fullText) {
+          if (data.text.startsWith(fullText)) speechStream.push(data.text.slice(fullText.length));
+          fullText = data.text;
+          showPetText(fullText.slice(-80));
         }
       }
-
+      if (activeChatRequestId !== requestId) return;
+      dismissToolApproval();
       if (!fullText) {
         fullText = '（未收到回复）';
         speechStream.push(fullText);
@@ -1598,12 +1607,13 @@ async function processUserInput(text) {
       return;
 
     } catch (e) {
+      if (activeChatRequestId !== requestId) return;
+      dismissToolApproval();
       if (e?.name === 'AbortError' || chatController.signal.aborted) {
         stopAssistantSpeech();
-        if (activeChatRequestId === requestId) {
-          activeChatRequestId = null;
-          activeChatController = null;
-        }
+        activeChatRequestId = null;
+        activeChatController = null;
+        returnToIdle();
         return;
       }
       lastError = e;
@@ -1642,24 +1652,22 @@ function showPetText(text) {
 }
 
 // ── Pet Notifications ──────────────────────
-let _petNotifCount = 0;
-
 function showPetNotification(msg, duration = 3000) {
-  _petNotifCount++;
-  updateNotifBadge();
   const stack = document.getElementById('petNotifStack');
   if (!stack) return;
   while (stack.children.length >= 3) {
-    const oldest = stack.lastChild;
-    if (oldest) oldest.remove();
+    const oldest = stack.firstElementChild;
+    clearTimeout(oldest._timer);
+    oldest.remove();
   }
   const item = document.createElement('div');
   item.className = 'pet-notif-item';
   item.textContent = msg;
   stack.appendChild(item);
+  updateNotifBadge();
   const timer = setTimeout(() => {
     item.classList.add('removing');
-    setTimeout(() => { if (item.parentNode) item.remove(); _petNotifCount = Math.max(0, _petNotifCount - 1); updateNotifBadge(); }, 250);
+    setTimeout(() => { if (item.parentNode) item.remove(); updateNotifBadge(); }, 250);
   }, duration);
   item._timer = timer;
 }
@@ -1682,6 +1690,10 @@ let clickTimer = null;
 let clickCount = 0;
 
 document.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || e.target.closest('button, input, #ctxMenu, #petApproval, #petInputBar')) {
+    mouseDownPos = null;
+    return;
+  }
   mouseDownPos = { x: e.screenX, y: e.screenY };
 });
 
@@ -1710,11 +1722,17 @@ document.addEventListener('mouseup', (e) => {
 
 // ── Keyboard input ──────────────────────────
 document.addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Escape') {
+    if (activeToolApproval) {
+      decideToolApproval(false);
+      return;
+    }
     const bar = document.getElementById('petInputBar');
     if (bar.classList.contains('visible')) {
       bar.classList.remove('visible');
       document.getElementById('petTextInput').value = '';
+      document.getElementById('petTextInput').blur();
       return;
     }
   }
@@ -1727,12 +1745,13 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
-  if (currentState === STATE.IDLE && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+  if (currentState === STATE.IDLE && window.jarvisChat.isTypingShortcut(e)) {
+    e.preventDefault();
     const bar = document.getElementById('petInputBar');
     const input = document.getElementById('petTextInput');
     bar.classList.add('visible');
     input.focus();
-    input.value = e.key;
+    input.value += e.key;
   }
 });
 
@@ -1741,6 +1760,7 @@ function sendPetText() {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
+  input.blur();
   document.getElementById('petInputBar').classList.remove('visible');
   stopWakeWordListening();
   if (commandRecognition) {
@@ -1766,7 +1786,12 @@ document.addEventListener('contextmenu', (e) => {
 });
 
 // ── Pywebview Bridge ────────────────────────
-function expandToImmersive() {
+function stopPetListening() {
+  clearTimeout(commandStartTimeout);
+  clearTimeout(wakeWordCooldownTimeout);
+  commandRecognitionSession++;
+  clearCommandRecognitionTimers();
+  if (currentState === STATE.WAKING || currentState === STATE.LISTENING) setState(STATE.IDLE);
   stopWakeWordListening();
   window.jarvisLocalSpeech.stop(true);
   localSpeechMode = null;
@@ -1774,6 +1799,11 @@ function expandToImmersive() {
     try { commandRecognition.abort(); } catch (e) {}
     commandRecognition = null;
   }
+}
+
+function expandToImmersive() {
+  if (activeToolApproval) return;
+  stopPetListening();
   try {
     window.pywebview.api.switch_to_immersive();
   } catch (e) {
@@ -1911,11 +1941,12 @@ setTimeout(startWakeWordListening, 300);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    window.jarvisLocalSpeech.stop(true);
-    localSpeechMode = null;
+    stopPetListening();
     return;
   }
-  if (currentState === STATE.IDLE) {
+  loadPetSettings();
+  checkReminders();
+  if (currentState === STATE.IDLE || currentState === STATE.SPEAKING) {
     wakeWordCooldown = false;
     startWakeWordListening();
   }
