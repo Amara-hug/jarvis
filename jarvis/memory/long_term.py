@@ -1,5 +1,6 @@
 """Long-term memory: thread-safe SQLite-backed user profile with confidence tracking."""
 
+import hashlib
 import json
 import math
 import re
@@ -81,6 +82,17 @@ class LongTermMemory:
                 updated_at TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS profile_clock (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                revision INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO profile_clock (id, revision) VALUES (1, 0);
+
+            CREATE TABLE IF NOT EXISTS profile_versions (
+                field TEXT PRIMARY KEY,
+                revision INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS memory_snapshots (
                 id TEXT PRIMARY KEY,
                 conversation_id TEXT,
@@ -158,31 +170,56 @@ class LongTermMemory:
 
     # ── Profile CRUD ──────────────────────────────────────────
 
-    def upsert_profile(self, category: str, key: str, value: str,
-                       source: str = "对话提取", confidence: float = 0.5) -> str:
-        now = datetime.now(timezone.utc).isoformat()
-        existing = self.get_profile(category, key)
+    @staticmethod
+    def _next_revision(conn) -> int:
+        # The first write holds SQLite's writer lock until the caller commits.
+        conn.execute("UPDATE profile_clock SET revision = revision + 1 WHERE id = 1")
+        return conn.execute("SELECT revision FROM profile_clock WHERE id = 1").fetchone()[0]
 
-        if existing:
-            new_confidence = min(existing["confidence"] + 0.05, 1.0)
-            self._execute(
-                """UPDATE profile SET value = ?, confidence = ?, source = ?,
-                   last_accessed = ?, access_count = access_count + 1,
-                   updated_at = ?
-                   WHERE category = ? AND key = ?""",
-                (value, new_confidence, source, now, now, category, key),
-            )
-            self._commit()
-            return existing["id"]
-        else:
+    def reserve_profile_revision(self) -> int:
+        """Order messages across windows before any slow model work starts."""
+        conn = self._get_conn()
+        with conn:
+            return self._next_revision(conn)
+
+    def _claim_field(self, conn, category: str, key: str, revision: int | None = None) -> bool:
+        # Keep only the field fingerprint and its revision after deletion.
+        field = hashlib.sha256(json.dumps([category, key]).encode("utf-8")).hexdigest()
+        if revision is None:
+            revision = self._next_revision(conn)
+        cursor = conn.execute(
+            """INSERT INTO profile_versions(field, revision) VALUES (?, ?)
+               ON CONFLICT(field) DO UPDATE SET revision = excluded.revision
+               WHERE excluded.revision > profile_versions.revision""",
+            (field, revision),
+        )
+        return cursor.rowcount == 1
+
+    def upsert_profile(self, category: str, key: str, value: str,
+                       source: str = "对话提取", confidence: float = 0.5,
+                       *, revision: int | None = None) -> str | None:
+        now = datetime.now(timezone.utc).isoformat()
+        conn = self._get_conn()
+        with conn:
+            if not self._claim_field(conn, category, key, revision):
+                return None
+            existing = self.get_profile(category, key)
+            if existing:
+                conn.execute(
+                    """UPDATE profile SET value = ?, confidence = ?, source = ?,
+                       last_accessed = ?, access_count = access_count + 1, updated_at = ?
+                       WHERE id = ?""",
+                    (value, min(existing["confidence"] + 0.05, 1.0), source,
+                     now, now, existing["id"]),
+                )
+                return existing["id"]
             entry_id = str(uuid.uuid4())
-            self._execute(
+            conn.execute(
                 """INSERT INTO profile (id, category, key, value, confidence,
                    source, last_accessed, access_count, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
                 (entry_id, category, key, value, confidence, source, now, now, now),
             )
-            self._commit()
             return entry_id
 
     def get_profile(self, category: str, key: str) -> dict | None:
@@ -210,19 +247,46 @@ class LongTermMemory:
 
     def correct_profile(self, category: str, key: str, new_value: str):
         now = datetime.now(timezone.utc).isoformat()
-        self._execute(
-            """UPDATE profile SET value = ?, confidence = 1.0,
-               last_accessed = ?, initial_weight = 1.0, updated_at = ?
-               WHERE category = ? AND key = ?""",
-            (new_value, now, now, category, key),
-        )
-        self._commit()
+        conn = self._get_conn()
+        with conn:
+            self._claim_field(conn, category, key)
+            conn.execute(
+                """UPDATE profile SET value = ?, confidence = 1.0,
+                   last_accessed = ?, initial_weight = 1.0, updated_at = ?
+                   WHERE category = ? AND key = ?""",
+                (new_value, now, now, category, key),
+            )
 
     def delete_profile(self, category: str, key: str):
-        self._execute(
-            "DELETE FROM profile WHERE category = ? AND key = ?", (category, key)
-        )
-        self._commit()
+        conn = self._get_conn()
+        with conn:
+            self._claim_field(conn, category, key)
+            conn.execute("DELETE FROM profile WHERE category = ? AND key = ?", (category, key))
+
+    def forget_profile(self, *, profile_id: str | None = None, key: str | None = None) -> str:
+        """Prefer the selected ID. Legacy key-only callers must match exactly one row."""
+        if (profile_id is None) == (key is None):
+            raise ValueError("Specify either profile_id or key")
+        conn = self._get_conn()
+        with conn:
+            # Resolve the ID and advance the version in the same write transaction.
+            conn.execute("BEGIN IMMEDIATE")
+            if profile_id is not None:
+                rows = conn.execute(
+                    "SELECT id, category, key FROM profile WHERE id = ?", (profile_id,)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, category, key FROM profile WHERE key = ? LIMIT 2", (key,)
+                ).fetchall()
+            if not rows:
+                return "not_found"
+            if len(rows) > 1:
+                return "ambiguous"
+            row = rows[0]
+            self._claim_field(conn, row["category"], row["key"])
+            conn.execute("DELETE FROM profile WHERE id = ?", (row["id"],))
+            return "ok"
 
     # ── Memory Snapshots ──────────────────────────────────────
 

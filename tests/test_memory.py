@@ -97,6 +97,28 @@ class LongTermMemoryTests(unittest.TestCase):
         finally:
             store._get_conn().close()
 
+    def test_profile_order_survives_restart_correction_and_deletion(self):
+        # A pre-upgrade row has no corresponding version.
+        self.memory._execute(
+            "INSERT INTO profile(id, category, key, value) VALUES (?, ?, ?, ?)",
+            ("existing", "goal", "运动", "跑步"),
+        )
+        self.memory._commit()
+        old = self.memory.reserve_profile_revision()
+        self.memory.correct_profile("goal", "运动", "游泳")
+        self.memory.upsert_profile("goal", "运动", "跑步", revision=old)
+        self.assertEqual(self.memory.get_profile("goal", "运动")["value"], "游泳")
+        self.memory.delete_profile("goal", "运动")
+        other = LongTermMemory()
+        try:
+            other.upsert_profile("goal", "运动", "跑步", revision=old)
+            self.assertIsNone(other.get_profile("goal", "运动"))
+            newer = other.reserve_profile_revision()
+            other.upsert_profile("goal", "运动", "散步", revision=newer)
+            self.assertEqual(self.memory.get_profile("goal", "运动")["value"], "散步")
+        finally:
+            other._get_conn().close()
+
     def test_tool_result_idempotency_survives_store_recreation(self):
         self.memory.save_tool_result("req:call", "set_timer", {"success": True, "id": "r1"})
         other = LongTermMemory()

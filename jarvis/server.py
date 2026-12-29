@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -45,13 +45,20 @@ _MEMORY_HINT_RE = re.compile(
 class _ConversationState:
     turns: int = 0
     emotion: str = "neutral"
-    emotion_turn: int = 0
+    emotion_revision: int = 0
 
 
 _states: OrderedDict[str, _ConversationState] = OrderedDict()
 
 
-def _analyze_turn(conversation_id, state, turn, user_message, full_text):
+def _begin_exchange(conversation_id, request_id):
+    cached = long_term.get_completed_response(conversation_id, request_id)
+    # Reserve before streaming so edits and deletions win even if the
+    # original response hasn't reached the background queue yet.
+    return cached, long_term.reserve_profile_revision() if cached is None else None
+
+
+def _analyze_turn(conversation_id, state, turn, user_message, full_text, revision):
     """At most one background model call per exchange, even on extraction turns."""
     from jarvis.persona import detect_emotion, extract_memories, save_extracted_memories
 
@@ -70,11 +77,11 @@ def _analyze_turn(conversation_id, state, turn, user_message, full_text):
         with _request_lock:
             if _states.get(conversation_id) is not state:
                 return
-            if turn > state.emotion_turn:
-                state.emotion_turn = turn
+            if revision > state.emotion_revision:
+                state.emotion_revision = revision
                 state.emotion = result.get("detected", "neutral")
         if extract:
-            save_extracted_memories(result, conversation_id)
+            save_extracted_memories(result, conversation_id, revision=revision)
     except Exception:
         logger.exception("Background conversation analysis failed")
 
@@ -139,7 +146,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Jarvis", version="1.0", lifespan=lifespan)
+app = FastAPI(title="Jarvis", version="1.1.1", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):
@@ -225,10 +232,8 @@ async def chat(req: ChatRequest, http_request: Request):
 
         outcome = "disconnected"
         try:
-            # SQLite already has an index on (conversation_id, request_id, role).
-            # A second in-memory response cache would survive a history clear.
-            cached = await loop.run_in_executor(
-                _history_executor, long_term.get_completed_response, *key
+            cached, revision = await loop.run_in_executor(
+                _history_executor, _begin_exchange, *key
             )
             if cancel_event.is_set():
                 outcome = "cancelled"
@@ -306,7 +311,7 @@ async def chat(req: ChatRequest, http_request: Request):
                         turn = state.turns
                     loop.run_in_executor(
                         _background_executor, _analyze_turn, conversation_id,
-                        state, turn, user_message, payload,
+                        state, turn, user_message, payload, revision,
                     )
                     outcome = "completed"
                     yield _sse("done", json.dumps({"text": payload}))
@@ -378,14 +383,19 @@ async def get_profile():
     return {"profiles": items, "count": len(items)}
 
 
+@app.delete("/api/profile/by-id/{profile_id}")
+async def forget_profile_by_id(profile_id: str):
+    status = await asyncio.to_thread(long_term.forget_profile, profile_id=profile_id)
+    return JSONResponse({"status": status, "id": profile_id},
+                        status_code=200 if status == "ok" else 404)
+
+
 @app.delete("/api/profile/{key}")
 async def delete_profile(key: str):
-    profiles = long_term.get_all_active_profiles(min_weight=0)
-    for p in profiles:
-        if p["key"] == key:
-            long_term.delete_profile(p["category"], key)
-            return {"status": "ok", "key": key}
-    return {"status": "not_found", "key": key}
+    status = await asyncio.to_thread(long_term.forget_profile, key=key)
+    if status == "ambiguous":
+        return JSONResponse({"status": status, "key": key}, status_code=409)
+    return {"status": status, "key": key}
 
 
 @app.delete("/api/memory")
@@ -566,7 +576,6 @@ async def tts(req: ChatRequest):
     except Exception as e:
         record_metric("tts", started_at, False, str(e))
         logger.warning("TTS failed: %s", e)
-        from fastapi.responses import JSONResponse
         return JSONResponse({"error": str(e)}, status_code=500)
 
 

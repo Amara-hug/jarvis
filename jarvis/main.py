@@ -54,7 +54,7 @@ def print_help():
   [cyan]/exit[/cyan]     退出
   [cyan]/clear[/cyan]    清除短期记忆 (重新开始对话上下文)
   [cyan]/profile[/cyan]  查看我的长期画像
-  [cyan]/forget K[/cyan] 删除某条画像 (例如: /forget 咖啡口味)
+  [cyan]/forget K[/cyan] 删除指定画像，重名时使用 /forget --id ID
   [cyan]/mood[/cyan]     切换情绪检测显示
 """.strip())
     console.print()
@@ -110,13 +110,17 @@ def handle_forget(args: str):
         console.print("[dim]用法: /forget <画像key>[/dim]")
         return
 
-    profiles = long_term.get_all_active_profiles(min_weight=0)
-    for p in profiles:
-        if p["key"] == key:
-            long_term.delete_profile(p["category"], key)
-            console.print(f"[dim]已忘记: {key}[/dim]")
-            return
-    console.print(f"[dim]没有找到画像: {key}[/dim]")
+    if key.startswith("--id "):
+        status = long_term.forget_profile(profile_id=key[5:].strip())
+    else:
+        status = long_term.forget_profile(key=key)
+    if status == "ambiguous":
+        console.print("有多条同名画像，请按分类选择要删除的记录。")
+        for p in long_term.get_all_active_profiles(min_weight=0):
+            if p["key"] == key:
+                console.print(f"{p['category']}/{key}  /forget --id {p['id']}", markup=False)
+    else:
+        console.print("已删除该画像。" if status == "ok" else "没有找到该画像。")
 
 
 def run_cli(stream: bool = True, debug: bool = False):
@@ -164,6 +168,7 @@ def run_cli(stream: bool = True, debug: bool = False):
             continue
 
         # ── 对话处理 ──────────────────────────────────
+        revision = long_term.reserve_profile_revision()
         messages.append({"role": "user", "content": user_input})
         short_term.add_turn(role="user", content=user_input)
 
@@ -203,7 +208,7 @@ def run_cli(stream: bool = True, debug: bool = False):
         # 后台提取长期记忆
         try:
             extractions = extract_memories(user_input, response)
-            save_extracted_memories(extractions, conversation_id)
+            save_extracted_memories(extractions, conversation_id, revision=revision)
             if debug and extractions.get("extractions"):
                 for e in extractions["extractions"]:
                     console.print(
