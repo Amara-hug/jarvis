@@ -35,6 +35,23 @@ ASR_FILES = {
     "model": ASR_DIR / "model.int8.onnx",
 }
 
+# ── Offline TTS (VITS MeloTTS zh_en) ─────────────────────
+
+TTS_DIR = MODEL_ROOT / "vits-melo-tts-zh_en"
+TTS_DICT_DIR = TTS_DIR / "dict"
+
+TTS_FILES = {
+    "model": TTS_DIR / "model.onnx",
+    "tokens": TTS_DIR / "tokens.txt",
+    "lexicon": TTS_DIR / "lexicon.txt",
+}
+
+TTS_RULE_FSTS = {
+    "phone": TTS_DIR / "phone.fst",
+    "date": TTS_DIR / "date.fst",
+    "number": TTS_DIR / "number.fst",
+}
+
 
 def _runtime_model_file(source: Path, relative: Path) -> Path:
     """Mirror a model to an ASCII-only path for Sherpa's Windows readers."""
@@ -85,6 +102,41 @@ def local_speech_status() -> dict:
         "models_ready": not missing,
         "missing": missing,
         "fallback": "web-speech",
+    }
+
+
+def local_tts_status() -> dict:
+    """Report whether the local Sherpa-ONNX TTS engine can be loaded."""
+    required = list(TTS_FILES.values())
+    dict_dir_ok = TTS_DICT_DIR.is_dir() and any(TTS_DICT_DIR.iterdir())
+    missing = []
+    for path in required:
+        try:
+            exists = path.is_file()
+        except OSError:
+            exists = False
+        if not exists:
+            try:
+                display_path = path.relative_to(PROJECT_ROOT)
+            except ValueError:
+                display_path = path
+            missing.append(str(display_path))
+    if not dict_dir_ok:
+        try:
+            display_path = TTS_DICT_DIR.relative_to(PROJECT_ROOT)
+        except ValueError:
+            display_path = TTS_DICT_DIR
+        missing.append(str(display_path))
+    package_ready = importlib.util.find_spec("sherpa_onnx") is not None
+    ready = package_ready and not missing
+    return {
+        "available": ready,
+        "engine": "sherpa-onnx-vits-melo",
+        "sample_rate": 44100,
+        "package_ready": package_ready,
+        "models_ready": not missing,
+        "missing": missing,
+        "fallback": "edge-tts",
     }
 
 
@@ -259,17 +311,23 @@ class LocalSpeechSession:
         vad_finished = not self.vad.empty()
         endpoint = bool(text) and recognizer.is_endpoint(self.asr_stream)
         if vad_finished or endpoint:
-            events.extend(self.finish())
+            events.extend(self._finish(0.35))
         return events
 
     def finish(self) -> list[dict]:
+        # Explicit finish may arrive immediately after the final syllable,
+        # without the trailing silence supplied by endpoint detection.
+        with self.engine.decode_lock:
+            return self._finish(0.85)
+
+    def _finish(self, tail_seconds: float) -> list[dict]:
         if self.closed:
             return []
         self.closed = True
         if self.mode == "wake":
             return []
         recognizer = self.engine.recognizer
-        tail = self.engine.np.zeros(int(0.35 * SAMPLE_RATE), dtype=self.engine.np.float32)
+        tail = self.engine.np.zeros(int(tail_seconds * SAMPLE_RATE), dtype=self.engine.np.float32)
         self.asr_stream.accept_waveform(SAMPLE_RATE, tail)
         self.asr_stream.input_finished()
         while recognizer.is_ready(self.asr_stream):
@@ -277,6 +335,133 @@ class LocalSpeechSession:
         result_getter = getattr(recognizer, "get_result_all", recognizer.get_result)
         text = self._result_text(result_getter(self.asr_stream)) or self.last_partial
         return [{"type": "final", "text": text}]
+
+
+# ── Local TTS Engine ──────────────────────────────────────
+
+class LocalTTSEngine:
+    """Lazy-loaded Sherpa-ONNX offline TTS (VITS MeloTTS zh_en)."""
+
+    def __init__(self):
+        self._load_lock = threading.RLock()
+        self.loaded = False
+        self.load_error: str | None = None
+        self._tts = None
+        self._sample_rate = 44100
+
+    def ensure_loaded(self):
+        if self.loaded:
+            return
+        with self._load_lock:
+            if self.loaded:
+                return
+            status = local_tts_status()
+            if not status["available"]:
+                raise RuntimeError(
+                    "Local TTS runtime is not installed: "
+                    + ", ".join(status["missing"][:4])
+                )
+            started = time.perf_counter()
+            try:
+                import sherpa_onnx
+
+                runtime_model = _runtime_model_file(
+                    TTS_FILES["model"], Path("tts") / TTS_FILES["model"].name,
+                )
+                runtime_tokens = _runtime_model_file(
+                    TTS_FILES["tokens"], Path("tts") / TTS_FILES["tokens"].name,
+                )
+                runtime_lexicon = _runtime_model_file(
+                    TTS_FILES["lexicon"], Path("tts") / TTS_FILES["lexicon"].name,
+                )
+                runtime_dict_dir = (
+                    Path(tempfile.gettempdir())
+                    / "jarvis-speech" / "models" / "tts" / "dict"
+                )
+                runtime_dict_dir.mkdir(parents=True, exist_ok=True)
+                for entry in TTS_DICT_DIR.iterdir():
+                    if entry.is_file():
+                        dest = runtime_dict_dir / entry.name
+                        source_stat = entry.stat()
+                        try:
+                            dest_stat = dest.stat()
+                            current = (
+                                dest_stat.st_size == source_stat.st_size
+                                and dest_stat.st_mtime_ns == source_stat.st_mtime_ns
+                            )
+                        except OSError:
+                            current = False
+                        if not current:
+                            partial = dest.with_name(dest.name + ".part")
+                            shutil.copy2(entry, partial)
+                            partial.replace(dest)
+
+                rule_fsts_parts = []
+                for name, fst_path in TTS_RULE_FSTS.items():
+                    if fst_path.is_file():
+                        runtime_fst = _runtime_model_file(
+                            fst_path, Path("tts") / fst_path.name,
+                        )
+                        rule_fsts_parts.append(str(runtime_fst))
+                rule_fsts = ",".join(rule_fsts_parts) if rule_fsts_parts else ""
+
+                vits_config = sherpa_onnx.OfflineTtsVitsModelConfig(
+                    model=str(runtime_model),
+                    tokens=str(runtime_tokens),
+                    lexicon=str(runtime_lexicon),
+                    dict_dir=str(runtime_dict_dir),
+                )
+                model_config = sherpa_onnx.OfflineTtsModelConfig(
+                    vits=vits_config,
+                    num_threads=max(1, min(2, (os.cpu_count() or 2) // 2)),
+                )
+                tts_config = sherpa_onnx.OfflineTtsConfig(model=model_config)
+                if rule_fsts:
+                    tts_config.rule_fsts = rule_fsts
+
+                self._tts = sherpa_onnx.OfflineTts(tts_config)
+                self.loaded = True
+                self.load_error = None
+                logger.info("Local TTS engine loaded in %.1fms",
+                            (time.perf_counter() - started) * 1000)
+            except Exception as exc:
+                self.load_error = str(exc)
+                logger.exception("Failed to load local TTS engine")
+                raise
+
+    def synthesize(self, text: str, speed: float = 1.0) -> bytes:
+        """Generate WAV audio bytes from text (PCM 16-bit, 44100 Hz, mono)."""
+        import io
+        import wave
+
+        self.ensure_loaded()
+        audio = self._tts.generate(text, sid=0, speed=speed)
+        import numpy as np
+        samples = np.array(audio.samples, dtype=np.float32)
+        int_samples = np.clip(samples * 32767, -32768, 32767).astype(np.int16)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(audio.sample_rate)
+            wf.writeframes(int_samples.tobytes())
+        return buf.getvalue()
+
+
+local_tts_engine = LocalTTSEngine()
+
+
+def warm_local_tts():
+    """Preload the local TTS engine during startup if models are present."""
+    status = local_tts_status()
+    if not status["available"]:
+        return status
+    try:
+        local_tts_engine.ensure_loaded()
+    except Exception:
+        status["available"] = False
+        status["load_error"] = local_tts_engine.load_error
+    return status
 
 
 local_speech_engine = LocalSpeechEngine()

@@ -53,6 +53,7 @@ class ToolExecutionTests(unittest.TestCase):
         approval_id = approval["approval_id"]
         try:
             self.assertTrue(tools.resolve_tool_approval(approval_id, True))
+            self.assertFalse(tools.resolve_tool_approval(approval_id, False))
             self.assertTrue(tools.wait_for_tool_approval(approval_id, timeout=0.1))
             self.assertFalse(tools.resolve_tool_approval(approval_id, True))
         finally:

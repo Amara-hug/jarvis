@@ -1,85 +1,52 @@
 """Jarvis entry point — desktop app (default) or web server."""
 
-import sys
-import os
+import argparse
 import socket
-import webbrowser
 import threading
 import time
-import subprocess
-import argparse
+import webbrowser
 
 
 HOST = "127.0.0.1"
 PORT = 8800
 
 
-def free_port(port: int = PORT, host: str = HOST):
-    """如果端口被占用, 释放旧实例占用的端口。
-
-    正常启动时先用 socket 做一次毫秒级探测，避免每次都执行较慢的
-    ``netstat``。只有确认端口已被监听后才查询并结束旧进程。
-    """
-    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    probe.settimeout(0.12)
+def bind_server_socket(port: int = PORT, host: str = HOST) -> socket.socket:
+    """保留已绑定的套接字交给 Uvicorn，避免先探测再绑定的竞争。"""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        if probe.connect_ex((host, port)) != 0:
-            return
-    finally:
-        probe.close()
-
-    try:
-        result = subprocess.run(
-            ["netstat", "-ano"],
-            capture_output=True, text=True, timeout=3,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        for line in result.stdout.split("\n"):
-            if f"{host}:{port}" in line and "LISTENING" in line:
-                parts = line.strip().split()
-                pid = parts[-1]
-                print(f"  端口 {port} 被 PID {pid} 占用, 正在释放...")
-                subprocess.run(
-                    ["taskkill", "/PID", pid, "/F"],
-                    capture_output=True, timeout=3,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                time.sleep(0.15)
-                break
-    except Exception:
-        pass
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind((host, port))
+    except OSError as exc:
+        listener.close()
+        raise SystemExit(f"无法监听 {host}:{port}，请检查端口是否被占用。{exc}") from exc
+    return listener
 
 
 def run_web():
     """Launch web browser version (legacy)."""
-    import uvicorn
-    from jarvis.server import app
+    with bind_server_socket() as listener:
+        import uvicorn
+        from jarvis.server import app
 
-    free_port()
+        server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_level="warning"))
 
-    def open_browser():
-        time.sleep(1.5)
-        webbrowser.open(f"http://{HOST}:{PORT}")
+        def open_browser():
+            for _ in range(100):
+                if server.should_exit:
+                    return
+                if server.started:
+                    webbrowser.open(f"http://{HOST}:{PORT}")
+                    return
+                time.sleep(0.1)
 
-    threading.Thread(target=open_browser, daemon=True).start()
-
-    print()
-    print("  ╔═══════════════════════════╗")
-    print("  ║    J A R V I S  (Web)     ║")
-    print(f"  ║  http://{HOST}:{PORT}     ║")
-    print("  ╚═══════════════════════════╝")
-    print()
-
-    try:
-        uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
-    except KeyboardInterrupt:
-        print("\n  再见。")
-    except Exception as e:
-        if "10048" in str(e) or "address" in str(e).lower():
-            print(f"\n  端口 {PORT} 被占用, 请关闭其他程序后重试。")
-        else:
-            print(f"\n  启动失败: {e}")
-        input("\n  按 Enter 退出...")
+        threading.Thread(target=open_browser, daemon=True).start()
+        print(f"  J.A.R.V.I.S. (Web)  http://{HOST}:{PORT}")
+        try:
+            server.run(sockets=[listener])
+        except KeyboardInterrupt:
+            print("\n  再见。")
 
 
 def run_desktop():

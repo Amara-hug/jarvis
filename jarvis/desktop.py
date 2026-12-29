@@ -85,12 +85,13 @@ class JarvisDesktopApp:
 
     # ── Server ──────────────────────────────────────────
 
-    def _start_server(self):
+    def _start_server(self, listener):
         import uvicorn
         from jarvis.server import app
         config = uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning")
         server = uvicorn.Server(config)
-        server.run()
+        with listener:
+            server.run(sockets=[listener])
 
     # ── Screen ────────────────────────────────────────
 
@@ -413,12 +414,14 @@ class JarvisDesktopApp:
     # ── Lifecycle ──────────────────────────────────────
 
     def run(self):
-        # 1. Free port (import here to avoid circular)
-        from jarvis.__main__ import free_port
-        free_port(self.port)
+        # Reserve the port before starting a window or registering hotkeys.
+        from jarvis.__main__ import bind_server_socket
+        listener = bind_server_socket(self.port)
 
         # 2. Start server in daemon thread
-        self._server_thread = threading.Thread(target=self._start_server, daemon=True)
+        self._server_thread = threading.Thread(
+            target=self._start_server, args=(listener,), daemon=True
+        )
         self._server_thread.start()
 
         # 3. Import tray/hotkey libraries concurrently with the web backend.

@@ -9,7 +9,7 @@
 - **低延迟流式对话**：普通聊天单次主模型请求，SSE 流式传输，可取消且支持请求幂等
 - **7个内置工具**：打开应用、搜索网页、屏幕截图、剪贴板读写、定时提醒、系统信息
 - **持久记忆**：会话、提醒、用户画像均由 SQLite 保存，支持相关旧对话检索与 token 预算
-- **流式语音合成**：edge-tts 中文神经语音按句预取、顺序播放；只有唤醒词可打断播报
+- **流式语音合成**：默认优先使用本地 Sherpa-ONNX，失败时回退到 Edge TTS。先播首个短句，再顺序预取和播放
 - **运行诊断**：滚动日志、延迟指标、依赖/数据库/语音环境自检
 - **自适应渲染**：根据性能自动调整 3D 核心、粒子和帧率，也可在 CONFIG 中手动选择
 - **通知队列**：最多5条并行显示，4种类型，滑入动画
@@ -66,6 +66,10 @@ python -m jarvis
 
 启动后桌面右下角会出现 Jarvis 宠物，喊 "Jarvis" 唤醒，或点击宠物展开沉浸模式。
 
+服务只监听本机的 8800 端口。端口被占用时会提示并退出，原有进程会保持运行。
+桌面宠物和沉浸界面共享 `desktop` 对话，`--web` 使用 `default` 对话。清空只影响当前会话，保留用户画像和定时提醒。
+SQLite 支持 FTS5 时会在首次启动时为旧对话建立检索索引，之后随对话同步更新。不支持 FTS5 时自动使用普通查询。
+
 ## 使用说明
 
 | 操作 | 方式 |
@@ -87,13 +91,14 @@ python -m jarvis
 │   ├── persona.py         # 人格系统 (情绪检测 + 记忆提取)
 │   ├── desktop.py         # pywebview 双窗口管理 + 系统托盘
 │   ├── config.py          # 配置管理 + 运行时配置
-│   ├── tts.py             # edge-tts 分句语音合成与缓存
+│   ├── tts.py             # 本地与 Edge 语音合成、降级与缓存
 │   ├── diagnostics.py     # 日志、指标与运行环境自检
 │   ├── memory/
 │   │   ├── short_term.py  # 兼容层
 │   │   ├── long_term.py   # 会话/提醒/画像/幂等记录 (SQLite)
 │   │   └── decay.py       # 衰减权重计算
 │   └── web/
+│       ├── chat-client.js # 共享流式响应解析、确认与语音分段
 │       ├── pet.html       # 桌面宠物 (Canvas 粒子 + 唤醒词 + 通知)
 │       └── immersive.html # 沉浸模式 (聊天气泡 + 打字机 + 粒子)
 ├── run.bat                # 一键启动
@@ -110,16 +115,19 @@ python -m jarvis
 | 后端 | FastAPI + SSE |
 | 桌面框架 | pywebview 6.x |
 | 语音识别 | Sherpa-ONNX 本地 KWS + Silero VAD + 流式 Zipformer CTC；Web Speech 降级 |
-| 语音合成 | edge-tts (默认 zh-CN-XiaoxiaoNeural) |
+| 语音合成 | Sherpa-ONNX MeloTTS + Edge TTS（JARVIS_TTS_BACKEND 可选 auto、local、edge） |
 | 前端渲染 | Canvas 伪 3D 投影 + 自适应质量 |
 | 截图 | PIL ImageGrab |
 | 记忆存储 | SQLite |
 
 ## 验证
 
+推荐安装项目依赖后使用 Python 和 Node.js 18+ 运行隔离测试。脚本在临时目录内复制源码和测试，使用虚拟环境及独立数据库。测试中的模型请求与桌面操作使用模拟实现，无需打开窗口或接入麦克风。
+
 ```bash
-python -m unittest discover -s tests -v
-node tests/check_frontend.js
+python scripts/check_isolated.py
+# 已安装本地语音模型时，可额外检查离线语音服务
+python scripts/check_isolated.py --speech
 ```
 
 运行日志写入项目根目录的 `jarvis.log`（自动轮转）。沉浸界面右上角 `CONFIG` 可查看自检结果。

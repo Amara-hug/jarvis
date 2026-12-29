@@ -1,0 +1,224 @@
+"""Offline tests. No listening server, model calls, GUI or OS integration."""
+import asyncio
+import json
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+from jarvis import diagnostics, llm, persona, server, tools, tts
+from jarvis.__main__ import bind_server_socket, run_web
+from jarvis.config import config
+from jarvis.desktop import JarvisDesktopApp
+from jarvis.memory.long_term import LongTermMemory
+
+
+class StartupTests(unittest.TestCase):
+    @patch("jarvis.__main__.socket.socket")
+    def test_port_conflict_stops_both_launchers_before_ui(self, socket):
+        socket.return_value.bind.side_effect = OSError("occupied")
+        with patch("jarvis.desktop._load_webview") as gui, patch("webbrowser.open") as browser:
+            for launch in (run_web, JarvisDesktopApp().run):
+                with self.assertRaisesRegex(SystemExit, "8800"):
+                    launch()
+            gui.assert_not_called()
+            browser.assert_not_called()
+        self.assertEqual(socket.return_value.close.call_count, 2)
+
+    @patch("jarvis.__main__.socket.socket")
+    def test_returns_bound_socket(self, socket):
+        self.assertIs(bind_server_socket(), socket.return_value)
+        socket.return_value.bind.assert_called_once_with(("127.0.0.1", 8800))
+        socket.return_value.close.assert_not_called()
+
+
+def fake_answer(messages, **kwargs):
+    text = "answer-" + messages[-1]["content"]
+    yield text
+    yield ("__done__", text)
+
+
+def events(body):
+    return [
+        (block.splitlines()[0][7:], json.loads(block.splitlines()[1][6:]))
+        for block in body.strip().split("\n\n")
+    ]
+
+
+class ScratchMemory(LongTermMemory):
+    # Close every thread-local SQLite handle before Windows removes the test DB.
+    def __init__(self):
+        self.connections = set()
+        super().__init__()
+
+    def _get_conn(self):
+        conn = super()._get_conn()
+        self.connections.add(conn)
+        return conn
+
+    def close(self):
+        for conn in self.connections:
+            conn.close()
+
+
+class ChatTests(unittest.IsolatedAsyncioTestCase):
+    def replace(self, obj, key, *args, **kwargs):
+        p = patch.object(obj, key, *args, **kwargs)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    async def asyncSetUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.replace(config, "SQLITE_PATH", str(Path(temp.name) / "test.db"))
+        self.db = ScratchMemory()
+        self.addCleanup(self.db.close)
+        self.replace(server, "long_term", self.db)
+        self.replace(persona, "long_term", self.db)
+        self.replace(server, "_states", server.OrderedDict())
+        self.replace(persona, "detect_emotion", return_value={"detected": "neutral"})
+        self.replace(persona, "extract_memories", return_value={})
+        self.llm = self.replace(llm, "get_llm").return_value
+        self.llm.chat_with_tools.side_effect = fake_answer
+        for name in ("_llm_executor", "_history_executor", "_background_executor"):
+            executor = ThreadPoolExecutor(max_workers=1 if name == "_history_executor" else 2)
+            self.replace(server, name, executor)
+            self.addCleanup(executor.shutdown)
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server.app), base_url="http://test"
+        )
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def chat(self, message, rid, cid="default"):
+        result = await self.client.post("/api/chat", json={
+            "message": message, "request_id": rid, "conversation_id": cid,
+        })
+        self.assertEqual(result.status_code, 200)
+        return events(result.text)
+
+    async def test_replay_and_clear_only_the_requested_conversation(self):
+        await self.chat("a", "1", "desktop")
+        self.assertEqual((await self.chat("b", "1"))[-1], ("done", {"text": "answer-b"}))
+        replay = await self.chat("a", "1", "desktop")
+        self.assertTrue(replay[0][1]["cached"])
+        self.assertEqual(self.llm.chat_with_tools.call_count, 2)
+        await self.client.delete("/api/memory?conversation_id=default")
+        self.assertEqual(self.db.get_recent_conversation("default"), [])
+        self.assertEqual(len(self.db.get_recent_conversation("desktop")), 2)
+        self.assertEqual((await self.chat("new", "1"))[-1], ("done", {"text": "answer-new"}))
+
+    async def test_active_cancel_scoped_by_conversation(self):
+        streams = []
+        for cid in ("default", "desktop"):
+            response = await server.chat(server.ChatRequest(
+                message="test", request_id="same", conversation_id=cid
+            ), AsyncMock())
+            streams.append(response.body_iterator)
+            await anext(streams[-1])
+            self.addAsyncCleanup(streams[-1].aclose)
+        self.assertEqual((await server.cancel_chat("same"))["status"], "ambiguous")
+        self.assertEqual((await server.cancel_chat("same", "desktop"))["status"], "cancelled")
+        self.assertIn("event: cancelled", await anext(streams[1]))
+        result = "".join([e async for e in streams[0]])
+        self.assertIn("event: done", result)
+        self.assertIsNone(self.db.get_completed_response("desktop", "same"))
+
+    async def test_clear_cancels_in_progress_and_no_late_commit(self):
+        response = await server.chat(server.ChatRequest(message="test", request_id="x"), AsyncMock())
+        stream = response.body_iterator
+        await anext(stream)
+        await anext(stream)
+        await server.clear_memory("default")
+        tail = "".join([s async for s in stream])
+        self.assertIn("event: cancelled", tail)
+        self.assertEqual(self.db.get_recent_conversation("default"), [])
+
+    async def test_stream_keeps_all_text_for_a_slow_consumer(self):
+        def burst(**kwargs):
+            yield from "z" * 400
+            yield ("__done__", "z" * 400)
+        self.llm.chat_with_tools.side_effect = burst
+        response = await server.chat(server.ChatRequest(message="test"), AsyncMock())
+        parts = []
+        async for part in response.body_iterator:
+            parts.append(part)
+            if len(parts) == 2:
+                await asyncio.sleep(0.05)
+        result = events("".join(parts))
+        self.assertEqual("".join(d["text"] for k, d in result if k == "text"), "z" * 400)
+        self.assertEqual(result[-1], ("done", {"text": "z" * 400}))
+
+    async def test_cancel_and_failure_are_not_success(self):
+        self.llm.chat_with_tools.side_effect = RuntimeError("mock failure")
+        self.assertEqual((await self.chat("a", "e"))[-1][0], "error")
+        self.assertEqual(diagnostics.metrics_snapshot()["chat"]["last"]["detail"], "failed")
+        self.llm.chat_with_tools.side_effect = lambda **kw: iter([("__cancelled__", "")])
+        self.assertEqual((await self.chat("b", "c"))[-1][0], "cancelled")
+        self.assertFalse(diagnostics.metrics_snapshot()["chat"]["last"]["success"])
+        self.assertEqual(self.db.get_recent_conversation("default"), [])
+
+    async def test_two_blocked_background_jobs_do_not_block_next_turn(self):
+        release = threading.Event()
+        busy = threading.Barrier(3, timeout=4)
+        def slow_analysis(*args):
+            busy.wait()
+            release.wait(4)
+        try:
+            with patch.object(server, "_analyze_turn", side_effect=slow_analysis):
+                await self.chat("first", "1")
+                await self.chat("second", "2")
+                await asyncio.to_thread(busy.wait)
+            third = await asyncio.wait_for(self.chat("third", "3"), timeout=2)
+            self.assertEqual(third[-1][0], "done")
+        finally:
+            release.set()
+
+    async def test_extraction_does_not_also_call_emotion_model(self):
+        state = server._ConversationState()
+        server._states["test"] = state
+        persona.extract_memories.return_value = {"detected": "excited", "extractions": []}
+        server._analyze_turn("test", state, 1, "我喜欢篮球", "好的")
+        self.assertEqual(state.emotion, "excited")
+        persona.detect_emotion.assert_not_called()
+        persona.extract_memories.assert_called_once()
+
+    async def test_approval_deadline_includes_user_wait(self):
+        approval = tools.create_tool_approval("read_clipboard", {}, "test")
+        try:
+            self.assertGreater(server._idle_limit("approval", approval), approval["expires_in"])
+            self.assertEqual(server._idle_limit("text", "text"), 60)
+        finally:
+            tools.wait_for_tool_approval(approval["approval_id"], timeout=0)
+
+    async def test_tool_retry_with_new_id_does_not_repeat_side_effects(self):
+        with patch("jarvis.memory.long_term.long_term", self.db), patch.dict(
+            tools._tool_result_cache, {}, clear=True
+        ):
+            args = {"duration_seconds": 300, "message": "test"}
+            one = tools.execute_tool("set_timer", args, "r", "one")
+            tools._tool_result_cache.clear()
+            two = tools.execute_tool("set_timer", args, "r", "two")
+            self.assertEqual(one, two)
+            tools.execute_tool("set_timer", args, "r", "one", conversation_id="desktop")
+            tools.execute_tool("set_timer", {**args, "duration_seconds": 600}, "r", "three")
+            self.assertEqual(len(self.db.list_reminders()), 3)
+
+    async def test_concurrent_reminder_polls_only_deliver_once(self):
+        self.db.create_reminder("test", 1.0)
+        responses = await asyncio.gather(*[
+            self.client.get("/api/reminders/check") for _ in range(2)
+        ])
+        self.assertEqual(sum(len(r.json()["reminders"]) for r in responses), 1)
+
+    async def test_auto_tts_reports_actual_fallback_format(self):
+        self.replace(config, "TTS_BACKEND", "auto")
+        self.replace(tts, "_local_tts_available", return_value=True)
+        self.replace(tts, "generate_local_tts", side_effect=RuntimeError("simulated"))
+        self.replace(tts, "generate_edge_tts", return_value=b"ID3")
+        r = await self.client.post("/api/tts", json={"message": "test"})
+        self.assertEqual((r.content, r.headers["content-type"]), (b"ID3", "audio/mpeg"))
+        self.assertEqual(r.headers["x-jarvis-tts-backend"], "edge-tts")

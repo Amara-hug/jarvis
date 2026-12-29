@@ -34,8 +34,8 @@
           this.status = await response.json();
           return this.status;
         }).catch(error => {
-          this.status = { available: false, fallback: 'web-speech', error: String(error) };
-          return this.status;
+          this.statusPromise = null;
+          return { available: false, fallback: 'web-speech', error: String(error) };
         });
       }
       return this.statusPromise;
@@ -46,14 +46,14 @@
       return Boolean(status?.available && navigator.mediaDevices?.getUserMedia);
     }
 
-    async ensureMicrophone() {
+    async ensureMicrophone(generation) {
       if (this.stream?.active && this.context && this.processor) {
         if (this.context.state === 'suspended') await this.context.resume();
         return;
       }
 
       this.releaseMicrophone();
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           echoCancellation: true,
@@ -61,10 +61,18 @@
           autoGainControl: true,
         },
       });
+      // A permission prompt can resolve after a mode change or stop(true).
+      // Only dispose the late stream, never a newer session's microphone.
+      if (generation !== this.generation) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      this.stream = stream;
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!AudioContextClass) throw new Error('AudioContext is unavailable');
       this.context = new AudioContextClass({ latencyHint: 'interactive' });
       await this.context.resume();
+      if (generation !== this.generation) return;
       this.source = this.context.createMediaStreamSource(this.stream);
       this.processor = this.context.createScriptProcessor(4096, 1, 1);
       this.silentGain = this.context.createGain();
@@ -107,18 +115,18 @@
 
     async start(mode, handlers = {}) {
       if (mode !== 'wake' && mode !== 'command') return false;
-      if (!await this.isAvailable()) return false;
-
       if (this.pendingStartResolve) this.pendingStartResolve(false);
       const generation = ++this.generation;
       this.closeSocket(false);
+      if (!await this.isAvailable() || generation !== this.generation) return false;
       this.mode = mode;
       this.handlers = handlers;
       try {
-        await this.ensureMicrophone();
+        await this.ensureMicrophone(generation);
       } catch (error) {
-        handlers.onError?.(error);
+        if (generation !== this.generation) return false;
         this.releaseMicrophone();
+        handlers.onError?.(error);
         return false;
       }
       if (generation !== this.generation) return false;

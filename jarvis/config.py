@@ -24,6 +24,12 @@ class Config:
     # LLM — DeepSeek 模型
     CORE_MODEL: str = "deepseek-v4-pro"
     LIGHT_MODEL: str = "deepseek-v4-flash"
+    # 每次请求的超时 (秒)。流式响应按 chunk 计时, 不会误杀长生成,
+    # 只截断连接挂起 (默认 10 分钟会占死 worker 线程)。
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("JARVIS_LLM_TIMEOUT_SECONDS", "120"))
+
+    # Memory — 长期记忆提取频率 (每 N 轮提取一次; 含记忆关键词的轮次总是提取)
+    MEMORY_EXTRACT_EVERY_N: int = int(os.getenv("JARVIS_MEMORY_EXTRACT_EVERY_N", "3"))
 
     # TTS — Edge neural voice
     TTS_VOICE: str = os.getenv("JARVIS_TTS_VOICE", "zh-CN-YunfengNeural")
@@ -32,6 +38,13 @@ class Config:
     TTS_RETRIES: int = int(os.getenv("JARVIS_TTS_RETRIES", "1"))
     TTS_CACHE_SIZE: int = int(os.getenv("JARVIS_TTS_CACHE_SIZE", "24"))
     TTS_MAX_CONCURRENCY: int = int(os.getenv("JARVIS_TTS_MAX_CONCURRENCY", "2"))
+
+    # TTS backend selection
+    TTS_BACKEND: str = os.getenv("JARVIS_TTS_BACKEND", "auto")
+    # "auto"  = prefer local if available, fall back to Edge
+    # "local" = require local Sherpa-ONNX, raise if unavailable
+    # "edge"  = always use Edge TTS
+    TTS_LOCAL_SPEED: float = float(os.getenv("JARVIS_TTS_LOCAL_SPEED", "1.0"))
 
     # Memory
     CHROMA_PATH: str = str(PROJECT_ROOT / "chroma_data")
@@ -48,6 +61,8 @@ class Config:
 
     # Orchestration
     AGENT_TIMEOUT_SECONDS: int = 5
+    # Agent loop — 最大工具调用轮数, 超过则强制给出最终文本回答.
+    MAX_TOOL_ROUNDS: int = int(os.getenv("JARVIS_MAX_TOOL_ROUNDS", "3"))
 
     @classmethod
     def validate(cls) -> bool:

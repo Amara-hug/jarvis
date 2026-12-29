@@ -808,7 +808,7 @@
 <div class="waveform" id="waveform"></div>
 
 <div class="text-input-bar" id="textBar">
-  <input type="text" id="textInput" placeholder="输入消息，Enter 发送 · Esc 关闭" onkeydown="if(event.key==='Enter')sendText()">
+  <input type="text" id="textInput" placeholder="输入消息，Enter 发送 · Esc 关闭" onkeydown="if(event.key==='Enter' && !event.isComposing && event.keyCode!==229)sendText()">
 </div>
 
 <div class="notification-stack" id="notifStack"></div>
@@ -833,6 +833,7 @@
   </section>
 </div>
 
+<script src="/static/chat-client.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>
 // ============================================================
@@ -1641,8 +1642,7 @@ function scrollChatToBottom() {
   if (container) container.scrollTop = container.scrollHeight;
 }
 
-function createChatBubble(role) {
-  const container = document.getElementById('chatContainer');
+function createChatBubble(role, container = document.getElementById('chatContainer')) {
   const greeting = document.getElementById('initialGreeting');
   if (greeting) greeting.remove();
 
@@ -1656,31 +1656,47 @@ function createChatBubble(role) {
   bubble.appendChild(time);
 
   container.appendChild(bubble);
-  scrollChatToBottom();
+  if (container.isConnected) scrollChatToBottom();
   return bubble;
 }
 
-function clearHistory() {
+let historyRevision = 0;
+async function clearHistory() {
+  const revision = ++historyRevision;
+  cancelActiveChat();
+  stopAssistantSpeech();
+  finishTypewriter(currentStreamingBubble);
+  currentStreamingBubble?.classList.remove('streaming');
+  if (currentState !== STATE.LISTENING) setState(STATE.IDLE);
+  try {
+    const result = await fetch('/api/memory?conversation_id=desktop', { method: 'DELETE' });
+    if (!result.ok) throw new Error('HTTP ' + result.status);
+  } catch (error) {
+    showNotification('清空对话失败，' + error.message, 'error', 3000);
+    return;
+  }
+  if (revision !== historyRevision) return;
   const container = document.getElementById('chatContainer');
   container.innerHTML = '<div class="chat-msg jarvis" id="initialGreeting">已清空对话</div>';
   lastResponse = '';
   lastUserMsg = '';
   currentStreamingBubble = null;
-  try { fetch('/api/memory?conversation_id=desktop', { method: 'DELETE' }); } catch (e) {}
   showNotification('对话历史已清空', 'info', 2000);
 }
 
 async function restoreConversation() {
+  if (activeChatRequestId) return;
+  const revision = ++historyRevision;
   try {
     const resp = await fetch('/api/conversations/desktop?limit=80');
     if (!resp.ok) return;
     const data = await resp.json();
-    if (!Array.isArray(data.turns) || !data.turns.length) return;
+    if (revision !== historyRevision || !Array.isArray(data.turns) || !data.turns.length) return;
     const container = document.getElementById('chatContainer');
-    container.innerHTML = '';
+    const fragment = document.createDocumentFragment();
     for (const turn of data.turns) {
       const role = turn.role === 'user' ? 'user' : 'jarvis';
-      const bubble = createChatBubble(role);
+      const bubble = createChatBubble(role, fragment);
       const time = bubble.querySelector('.msg-time');
       bubble.insertBefore(document.createTextNode(turn.content || ''), time);
       if (turn.created_at && time) {
@@ -1692,6 +1708,7 @@ async function restoreConversation() {
         }
       }
     }
+    container.replaceChildren(fragment);
     const lastAssistant = [...data.turns].reverse().find(turn => turn.role === 'assistant');
     const lastUser = [...data.turns].reverse().find(turn => turn.role === 'user');
     lastResponse = lastAssistant?.content || '';
@@ -1796,7 +1813,7 @@ function finishRecognition(sessionId, text = '', notifyIfEmpty = false) {
   isListening = false;
   try { activeRecognition && activeRecognition.abort(); } catch (e) {}
   if (localSpeechMode === 'command') {
-    window.jarvisLocalSpeech.stop();
+    window.jarvisLocalSpeech.stop(true);
     localSpeechMode = null;
   }
 
@@ -1823,6 +1840,7 @@ function voiceErrorMessage(error) {
 }
 
 async function startListening() {
+  if (document.hidden) return;
   if (isListening) {
     stopListening();
     return;
@@ -1867,7 +1885,10 @@ async function startListening() {
     localReady = true;
     recognitionTimeout = setTimeout(() => {
       if (sessionId === recognitionSession) {
-        finishRecognition(sessionId, localText, !localText);
+        window.jarvisLocalSpeech.finish();
+        recognitionTimeout = setTimeout(() => {
+          finishRecognition(sessionId, localText, !localText);
+        }, 1000);
       }
     }, RECOGNITION_TIMEOUT_MS);
     return;
@@ -1977,7 +1998,7 @@ function toggleMic() {
 // Both the native global hook and the focused webview can observe Ctrl+M.
 // Debouncing here prevents the same keypress from starting and immediately
 // stopping recognition, while keeping deliberate later presses toggleable.
-let lastMicHotkeyAt = 0;
+let lastMicHotkeyAt = -Infinity;
 function activateMicFromHotkey() {
   const now = performance.now();
   if (now - lastMicHotkeyAt < 1200) return;
@@ -2069,7 +2090,7 @@ function stopInterruptListening() {
   interruptRestartTimeout = null;
   interruptRecognitionSession++;
   if (localSpeechMode === 'wake') {
-    window.jarvisLocalSpeech.stop();
+    window.jarvisLocalSpeech.stop(true);
     localSpeechMode = null;
   }
   const activeRecognition = interruptRecognition;
@@ -2091,7 +2112,7 @@ function scheduleInterruptListeningRestart(sessionId, delay = 450) {
 }
 
 async function startInterruptListening() {
-  if (currentState !== STATE.SPEAKING || !voiceEnabled) return;
+  if (document.hidden || currentState !== STATE.SPEAKING || !voiceEnabled) return;
   stopInterruptListening();
   const sessionId = ++interruptRecognitionSession;
   localSpeechMode = 'wake';
@@ -2187,6 +2208,9 @@ function stopAssistantSpeech() {
 
 function interruptAssistantSpeech() {
   if (currentState !== STATE.SPEAKING) return;
+  cancelActiveChat();
+  finishTypewriter(currentStreamingBubble);
+  currentStreamingBubble?.classList.remove('streaming');
   stopAssistantSpeech();
   setState(STATE.IDLE);
   showNotification('已暂停播报，正在听你说话', 'info', 2400);
@@ -2363,37 +2387,23 @@ async function playSpeechEntry(entry, queue) {
 function enqueueSpeechSegment(queue, rawText) {
   const text = cleanSpeechSegment(rawText);
   if (!text || queue.sessionId !== speechPlaybackSession) return;
-  const result = prepareSpeechSegment(text, queue.sessionId)
-    .then(entry => ({ entry, error: null }))
-    .catch(error => ({ entry: null, error }));
-  queue.entries.push(result);
+  queue.entries.push({ text, prepared: null });
+  prefetchSpeech(queue);
   pumpSpeechQueue(queue);
 }
 
+function prefetchSpeech(queue) {
+  // Keep only the current sentence and the next one in flight.
+  for (const item of queue.entries.slice(0, 2)) {
+    if (item.prepared) continue;
+    item.prepared = prepareSpeechSegment(item.text, queue.sessionId)
+      .then(entry => ({ entry, error: null }))
+      .catch(error => ({ entry: null, error }));
+  }
+}
+
 function drainSpeechBuffer(queue, flush = false) {
-  while (queue.buffer) {
-    const boundary = queue.buffer.match(/[。！？!?；;\n]|[.](?=\s|$)/);
-    if (boundary?.index !== undefined) {
-      const end = boundary.index + boundary[0].length;
-      enqueueSpeechSegment(queue, queue.buffer.slice(0, end));
-      queue.buffer = queue.buffer.slice(end);
-      continue;
-    }
-    if (queue.buffer.length >= 110) {
-      const windowText = queue.buffer.slice(0, 100);
-      const commas = [...windowText.matchAll(/[，,、：:]/g)];
-      const preferred = commas.filter(item => item.index >= 48).pop();
-      const end = preferred ? preferred.index + 1 : 88;
-      enqueueSpeechSegment(queue, queue.buffer.slice(0, end));
-      queue.buffer = queue.buffer.slice(end);
-      continue;
-    }
-    break;
-  }
-  if (flush && queue.buffer) {
-    enqueueSpeechSegment(queue, queue.buffer);
-    queue.buffer = '';
-  }
+  window.jarvisChat.drainSpeech(queue, enqueueSpeechSegment, flush);
 }
 
 async function pumpSpeechQueue(queue) {
@@ -2401,10 +2411,13 @@ async function pumpSpeechQueue(queue) {
   queue.pumping = true;
   try {
     while (queue.sessionId === speechPlaybackSession && queue.entries.length) {
-      const result = await queue.entries.shift();
+      const result = await queue.entries[0].prepared;
       if (queue.sessionId !== speechPlaybackSession) return;
       if (result.error) throw result.error;
       await playSpeechEntry(result.entry, queue);
+      if (queue.sessionId !== speechPlaybackSession) return;
+      queue.entries.shift();
+      prefetchSpeech(queue);
     }
     if (queue.closed && queue.sessionId === speechPlaybackSession && !queue.entries.length) {
       finishAssistantSpeech(queue.sessionId, queue.onEnd);
@@ -2413,7 +2426,8 @@ async function pumpSpeechQueue(queue) {
     if (queue.sessionId === speechPlaybackSession) {
       console.error('Jarvis TTS playback unavailable:', error);
       showNotification('Jarvis 本地语音暂时不可用，请检查系统语音设置', 'error', 5200);
-      finishAssistantSpeech(queue.sessionId, queue.onEnd);
+      // Text may still be streaming. Let finish() restore idle in that case.
+      finishAssistantSpeech(queue.sessionId, queue.closed ? queue.onEnd : null);
     }
   } finally {
     queue.pumping = false;
@@ -2455,8 +2469,12 @@ function createStreamingSpeech(onEnd, onStart) {
       drainSpeechBuffer(queue);
     },
     finish() {
-      if (queue.closed || queue.sessionId !== speechPlaybackSession) return;
+      if (queue.closed) return;
       queue.closed = true;
+      if (queue.sessionId !== speechPlaybackSession) {
+        if (!activeSpeechQueue && onEnd) onEnd();
+        return;
+      }
       drainSpeechBuffer(queue, true);
       pumpSpeechQueue(queue);
     },
@@ -2535,7 +2553,7 @@ function cancelActiveChat() {
   activeChatController = null;
   activeChatRequestId = null;
   if (requestId) {
-    fetch('/api/chat/' + encodeURIComponent(requestId) + '/cancel', {
+    fetch('/api/chat/' + encodeURIComponent(requestId) + '/cancel?conversation_id=desktop', {
       method: 'POST',
       keepalive: true,
     }).catch(() => {});
@@ -2565,18 +2583,39 @@ async function decideToolApproval(approved) {
   dismissToolApproval();
   if (!approval?.approval_id) return;
   try {
-    const resp = await fetch('/api/approvals/' + encodeURIComponent(approval.approval_id), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ approved: Boolean(approved) }),
-    });
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    await window.jarvisChat.decide(approval, approved);
     showNotification(approved ? '敏感操作已授权一次' : '已拒绝敏感操作', approved ? 'success' : 'warning', 2400);
   } catch (error) {
     showNotification('确认提交失败: ' + error.message, 'error', 3200);
   }
 }
 
+function updateCoreStatus(status, round) {
+  const stateSub = document.getElementById('coreStateSub');
+  if (!stateSub) return;
+  if (round) {
+    stateSub.textContent = 'AGENT LOOP ' + round.round + '/' + round.max;
+    return;
+  }
+  switch (status) {
+    case 'thinking':
+      stateSub.textContent = 'NEURAL SYNTHESIS';
+      break;
+    case 'generating':
+      stateSub.textContent = 'COMPOSING RESPONSE';
+      break;
+    default:
+      if (status && status.startsWith('tool:')) {
+        stateSub.textContent = 'EXEC: ' + status.slice(5).toUpperCase();
+      } else if (status) {
+        stateSub.textContent = status.toUpperCase();
+      }
+      break;
+  }
+}
+
 async function processUserInput(text) {
+  historyRevision++;
   cancelActiveChat();
   const requestId = createChatRequestId();
   const chatController = new AbortController();
@@ -2606,7 +2645,6 @@ async function processUserInput(text) {
   const speechStream = createStreamingSpeech(() => {
     setState(STATE.IDLE);
     updateMemoryStatus();
-    restoreConversation();
   }, startInterruptListening);
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -2625,54 +2663,39 @@ async function processUserInput(text) {
 
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let currentEvent = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('event: ')) {
-            currentEvent = line.slice(7).trim();
-          } else if (line.startsWith('data: ')) {
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (currentEvent === 'text') {
-                if (!startedSpeaking) {
-                  setState(STATE.SPEAKING);
-                  startedSpeaking = true;
-                }
-                receivedAnyText = true;
-                fullText += data.text;
-                speechStream.push(data.text);
-                updateTypewriter(fullText, jarvisBubble);
-              } else if (currentEvent === 'memory' && data.extractions) {
-                showNotification('已记住: ' + data.extractions.map(e => e.key).join('、'), 'success', 3000);
-                updateMemoryStatus();
-              } else if (currentEvent === 'error') {
-                fullText = '抱歉，出了点问题: ' + data.message;
-                receivedAnyText = true;
-                speechStream.push(fullText);
-                showNotification(data.message, 'error', 4000);
-              } else if (currentEvent === 'approval') {
-                handleToolApproval(data);
-              } else if (currentEvent === 'cancelled') {
-                throw new DOMException('Chat cancelled', 'AbortError');
-              }
-            } catch(parseErr) {
-              if (parseErr?.name === 'AbortError') throw parseErr;
-            }
+      for await (const [event, data] of window.jarvisChat.events(resp)) {
+        if (chatController.signal.aborted || activeChatRequestId !== requestId) return;
+        if (event === 'text') {
+          if (!startedSpeaking) {
+            setState(STATE.SPEAKING);
+            startedSpeaking = true;
           }
+          receivedAnyText = true;
+          fullText += data.text;
+          speechStream.push(data.text);
+          updateTypewriter(fullText, jarvisBubble);
+        } else if (event === 'error') {
+          fullText = '出了点问题: ' + data.message;
+          receivedAnyText = true;
+          speechStream.push(fullText);
+          updateTypewriter(fullText, jarvisBubble);
+          showNotification(data.message, 'error', 4000);
+        } else if (event === 'approval') {
+          handleToolApproval(data);
+        } else if (event === 'status') {
+          updateCoreStatus(data.state);
+        } else if (event === 'round') {
+          updateCoreStatus(null, data);
+        } else if (event === 'cancelled') {
+          throw new DOMException('Chat cancelled', 'AbortError');
+        } else if (event === 'done' && data.text && data.text !== fullText) {
+          if (data.text.startsWith(fullText)) speechStream.push(data.text.slice(fullText.length));
+          fullText = data.text;
+          updateTypewriter(fullText, jarvisBubble);
         }
       }
-
+      if (activeChatRequestId !== requestId) return;
+      dismissToolApproval();
       if (!fullText) {
         fullText = '（未收到回复）';
         speechStream.push(fullText);
@@ -2699,12 +2722,15 @@ async function processUserInput(text) {
       return;
 
     } catch (e) {
+      if (activeChatRequestId !== requestId) return;
+      dismissToolApproval();
       if (e?.name === 'AbortError' || chatController.signal.aborted) {
         stopAssistantSpeech();
-        if (activeChatRequestId === requestId) {
-          activeChatRequestId = null;
-          activeChatController = null;
-        }
+        activeChatRequestId = null;
+        activeChatController = null;
+        finishTypewriter(jarvisBubble);
+        jarvisBubble.classList.remove('streaming');
+        setState(STATE.IDLE);
         return;
       }
       lastError = e;
@@ -2755,6 +2781,7 @@ function cancelAction() {
     setState(STATE.IDLE);
   } else if (currentState === STATE.THINKING) {
     cancelActiveChat();
+    currentStreamingBubble?.remove();
     setState(STATE.IDLE);
     showNotification('已取消', 'warning', 2000);
   } else if (currentState === STATE.SPEAKING) {
@@ -2787,6 +2814,7 @@ function sendText() {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
+  input.blur();
   document.getElementById('textBar').classList.remove('visible');
   document.body.classList.remove('text-entry');
   stopListening();
@@ -2794,6 +2822,11 @@ function sendText() {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (activeToolApproval) {
+    if (e.key === 'Escape') decideToolApproval(false);
+    return;
+  }
   if (e.ctrlKey && (e.code === 'Space' || e.code === 'KeyM')) {
     e.preventDefault();
     activateMicFromHotkey();
@@ -2811,6 +2844,7 @@ document.addEventListener('keydown', (e) => {
       bar.classList.remove('visible');
       document.body.classList.remove('text-entry');
       document.getElementById('textInput').value = '';
+      document.getElementById('textInput').blur();
     } else {
       stopListening();
       stopInterruptListening();
@@ -2823,13 +2857,14 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (currentState === STATE.IDLE && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+  if (currentState === STATE.IDLE && window.jarvisChat.isTypingShortcut(e)) {
+    e.preventDefault();
     const bar = document.getElementById('textBar');
     const input = document.getElementById('textInput');
     bar.classList.add('visible');
     document.body.classList.add('text-entry');
     input.focus();
-    input.value = e.key;
+    input.value += e.key;
   }
 });
 
@@ -2843,10 +2878,10 @@ function showNotification(msg, type = 'info', duration = 4000) {
   if (!stack) return;
 
   while (stack.children.length >= MAX_NOTIFICATIONS) {
-    const oldest = stack.lastChild;
-    if (oldest && oldest.dataset.notifId) {
-      removeNotification(parseInt(oldest.dataset.notifId));
-    } else { break; }
+    // A delayed animation cannot shrink the stack during this loop.
+    const oldest = stack.firstElementChild;
+    clearTimeout(oldest._timer);
+    oldest.remove();
   }
 
   const card = document.createElement('div');
@@ -2942,7 +2977,10 @@ async function saveSettings() {
       body: JSON.stringify(settings),
     });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    if (!settings.voice_enabled) stopAssistantSpeech();
+    if (!settings.voice_enabled) {
+      stopAssistantSpeech();
+      if (currentState === STATE.SPEAKING && !activeChatRequestId) setState(STATE.IDLE);
+    }
     applyRuntimeSettings(await resp.json());
     closeSettings();
     showNotification('系统设置已应用', 'success', 2200);
@@ -3037,6 +3075,7 @@ function boot() {
   setTimeout(() => {
     preinitSpeech();
     loadSettings();
+    restoreConversation();
     initParticles();
     initEnergyMotes();
     initWaveform();
@@ -3075,8 +3114,13 @@ if (document.readyState === 'loading') {
   boot();
 }
 window.addEventListener('pywebviewready', notifyDesktopReady);
-window.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    restoreConversation();
+    checkReminders();
+    if (currentState === STATE.SPEAKING && activeSpeechQueue?.started) startInterruptListening();
+    return;
+  }
   stopListening();
   stopInterruptListening();
   window.jarvisLocalSpeech.stop(true);

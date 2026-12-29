@@ -33,6 +33,12 @@ def _semantic_terms(text: str) -> set[str]:
     return terms
 
 
+def _index_terms(text: str) -> str:
+    # Feed the same Chinese bigrams and English words to FTS and the ranker.
+    # Include individual characters so one-character searches still work.
+    return " ".join(sorted(_semantic_terms(text) | set(re.findall(r"[\u3400-\u9fff]", text))))
+
+
 class LongTermMemory:
     """长期画像: 存储用户的偏好、习惯、目标等结构化信息, 带置信度和衰减."""
 
@@ -130,6 +136,25 @@ class LongTermMemory:
                 ON reminders(status, fire_at);
         """)
         conn.commit()
+        self._fts = bool(conn.execute(
+            "SELECT sqlite_compileoption_used('ENABLE_FTS5')"
+        ).fetchone()[0])
+        if self._fts:
+            self._init_search(conn)
+
+    def _init_search(self, conn):
+        """Backfill existing turns once. Older SQLite builds use the scan path."""
+        conn.create_function("index_terms", 1, _index_terms)
+        with conn:
+            conn.execute("""
+                CREATE VIRTUAL TABLE IF NOT EXISTS conversation_search
+                USING fts5(terms, tokenize="unicode61 tokenchars '_'", detail=none, columnsize=0)
+            """)
+            conn.execute("""
+                INSERT INTO conversation_search(rowid, terms)
+                SELECT id, index_terms(content) FROM conversation_turns
+                WHERE id > (SELECT coalesce(max(rowid), 0) FROM conversation_search)
+            """)
 
     # ── Profile CRUD ──────────────────────────────────────────
 
@@ -221,18 +246,18 @@ class LongTermMemory:
         now = datetime.now(timezone.utc).isoformat()
         conn = self._get_conn()
         with conn:
-            conn.execute(
-                """INSERT OR IGNORE INTO conversation_turns
-                   (conversation_id, role, content, request_id, created_at)
-                   VALUES (?, 'user', ?, ?, ?)""",
-                (conversation_id, user_message, request_id, now),
-            )
-            conn.execute(
-                """INSERT OR IGNORE INTO conversation_turns
-                   (conversation_id, role, content, request_id, created_at)
-                   VALUES (?, 'assistant', ?, ?, ?)""",
-                (conversation_id, assistant_message, request_id, now),
-            )
+            for role, content in (("user", user_message), ("assistant", assistant_message)):
+                cursor = conn.execute(
+                    """INSERT OR IGNORE INTO conversation_turns
+                       (conversation_id, role, content, request_id, created_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (conversation_id, role, content, request_id, now),
+                )
+                if self._fts and cursor.rowcount:
+                    conn.execute(
+                        "INSERT INTO conversation_search(rowid, terms) VALUES (?, ?)",
+                        (cursor.lastrowid, _index_terms(content)),
+                    )
 
     def get_completed_response(self, conversation_id: str,
                                request_id: str) -> str | None:
@@ -259,16 +284,32 @@ class LongTermMemory:
                             exclude_ids: set[int] | None = None) -> list[dict]:
         """Hybrid lexical/recency retrieval that works for Chinese without models."""
         query_terms = _semantic_terms(query)
-        if not query_terms:
+        if not query_terms or limit <= 0:
             return []
-        rows = self._execute(
-            """SELECT id, role, content, request_id, created_at
-               FROM conversation_turns WHERE conversation_id = ?
-               ORDER BY id DESC LIMIT 500""",
-            (conversation_id,),
-        ).fetchall()
-        excluded = exclude_ids or set()
         normalized_query = query.lower().strip()
+        terms = sorted(query_terms, key=lambda term: (-len(term), term))[:64]
+        if self._fts:
+            # Quoting treats words such as AND/OR/NOT as literal search terms.
+            match = " OR ".join(f'"{term}"' for term in terms)
+            rows = self._execute(
+                """SELECT t.id, t.role, t.content, t.request_id, t.created_at
+                   FROM conversation_search
+                   JOIN conversation_turns AS t ON t.id = conversation_search.rowid
+                   WHERE conversation_search MATCH ? AND t.conversation_id = ?
+                   ORDER BY conversation_search.rowid DESC LIMIT 500""",
+                (match, conversation_id),
+            ).fetchall()
+        else:
+            terms = terms[:12] + [normalized_query]
+            where = " OR ".join("instr(lower(content), ?) > 0" for _ in terms)
+            rows = self._execute(
+                f"""SELECT id, role, content, request_id, created_at
+                    FROM conversation_turns
+                    WHERE conversation_id = ? AND ({where})
+                    ORDER BY id DESC LIMIT 500""",
+                (conversation_id, *terms),
+            ).fetchall()
+        excluded = exclude_ids or set()
         ranked: list[tuple[float, dict]] = []
         for age, row in enumerate(rows):
             item = dict(row)
@@ -296,30 +337,43 @@ class LongTermMemory:
         )
         combined = {item["id"]: item for item in relevant + recent}
         ordered = sorted(combined.values(), key=lambda item: item["id"])
-        budget = token_budget or config.MAX_CONTEXT_TOKENS
+        budget = config.MAX_CONTEXT_TOKENS if token_budget is None else token_budget
         selected: list[dict] = []
         used = 0
         for item in reversed(ordered):
+            if budget - used <= 6:
+                break
             cost = estimate_token_count(item["content"]) + 6
             if selected and used + cost > budget:
                 continue
             if not selected and cost > budget:
-                item = dict(item)
-                item["content"] = item["content"][-max(200, budget * 2):]
+                # Truncate by estimated tokens. A Chinese character can cost a
+                # full token, so cutting by a fixed character ratio overshoots.
+                text = item["content"]
+                low, high = 0, len(text)
+                while low < high:
+                    mid = (low + high + 1) // 2
+                    if estimate_token_count(text[-mid:]) + 6 <= budget:
+                        low = mid
+                    else:
+                        high = mid - 1
+                item = {**item, "content": text[-low:] if low else ""}
                 cost = estimate_token_count(item["content"]) + 6
             selected.append(item)
             used += cost
         return list(reversed(selected))
 
     def clear_conversation(self, conversation_id: str | None = None):
-        if conversation_id:
-            self._execute(
-                "DELETE FROM conversation_turns WHERE conversation_id = ?",
-                (conversation_id,),
-            )
-        else:
-            self._execute("DELETE FROM conversation_turns")
-        self._commit()
+        where = " WHERE conversation_id = ?" if conversation_id else ""
+        params = (conversation_id,) if conversation_id else ()
+        conn = self._get_conn()
+        with conn:
+            if self._fts:
+                conn.execute(
+                    "DELETE FROM conversation_search WHERE rowid IN "
+                    f"(SELECT id FROM conversation_turns{where})", params,
+                )
+            conn.execute(f"DELETE FROM conversation_turns{where}", params)
 
     # ── Persistent Reminders ─────────────────────────────────
 
@@ -337,6 +391,9 @@ class LongTermMemory:
     def get_due_reminders(self, now_timestamp: float) -> list[dict]:
         conn = self._get_conn()
         with conn:
+            # Both windows may poll at once during a switch. Claim the rows
+            # in a write transaction before another reader can claim them.
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 """SELECT id, message, fire_at, created_at FROM reminders
                    WHERE status = 'pending' AND fire_at <= ? ORDER BY fire_at""",

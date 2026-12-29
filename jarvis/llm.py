@@ -17,6 +17,8 @@ class LLMClient:
             self._client = OpenAI(
                 api_key=config.DEEPSEEK_API_KEY,
                 base_url=config.DEEPSEEK_BASE_URL,
+                timeout=config.LLM_TIMEOUT_SECONDS,
+                max_retries=2,
             )
         return self._client
 
@@ -74,16 +76,21 @@ class LLMClient:
 
     def chat_with_tools(self, system_prompt: str, messages: list[dict],
                          tools: list[dict], model: str | None = None,
-                         cancel_event=None, request_id: str | None = None):
-        """Stream a direct answer or tool call in one initial model request.
+                         cancel_event=None, request_id: str | None = None,
+                         conversation_id: str = "default"):
+        """Agent loop: stream an answer while letting the model call tools.
 
-        Ordinary conversation now reaches the user on the first model round
-        trip. A second request is made only when a tool actually ran and the
-        model needs to explain its result.
+        The model may call tools repeatedly (up to config.MAX_TOOL_ROUNDS).
+        Each round executes the requested tools, appends their results to the
+        message history, and lets the model decide whether to call more tools
+        or answer directly. When the loop exits — no tool requested, max rounds
+        hit, repeated calls, token budget, or cancellation — a forced text-only
+        request produces the final answer.
         """
         import json
 
         from jarvis.tools import (
+            SIDE_EFFECT_TOOLS,
             create_tool_approval,
             execute_tool,
             tool_requires_approval,
@@ -102,132 +109,191 @@ class LLMClient:
             except Exception:
                 pass
 
-        response = self.client.chat.completions.create(
-            model=selected_model,
-            max_tokens=1024,
-            messages=api_messages,
-            tools=tools,
-            tool_choice="auto",
-            stream=True,
-        )
+        def stream_tool_request():
+            """Stream one model request with tools.
 
-        full_text = ""
-        tool_call_parts: dict[int, dict] = {}
-        try:
-            for chunk in response:
-                if cancelled():
-                    close_stream(response)
-                    yield ("__cancelled__", full_text)
-                    return
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta
-                if delta.content:
-                    full_text += delta.content
-                    yield delta.content
-                for tool_delta in (getattr(delta, "tool_calls", None) or []):
-                    index = getattr(tool_delta, "index", 0) or 0
-                    part = tool_call_parts.setdefault(index, {
-                        "id": "",
-                        "name": "",
-                        "arguments": "",
-                    })
-                    if getattr(tool_delta, "id", None):
-                        part["id"] = tool_delta.id
-                    function = getattr(tool_delta, "function", None)
-                    if function:
-                        if getattr(function, "name", None):
-                            part["name"] += function.name
-                        if getattr(function, "arguments", None):
-                            part["arguments"] += function.arguments
-        finally:
-            close_stream(response)
-
-        if cancelled():
-            yield ("__cancelled__", full_text)
-            return
-
-        if not tool_call_parts:
-            yield ("__done__", full_text)
-            return
-
-        tool_calls = []
-        for index in sorted(tool_call_parts):
-            part = tool_call_parts[index]
-            call_id = part["id"] or f"tool_{request_id or 'request'}_{index}"
-            tool_calls.append({
-                "id": call_id,
-                "type": "function",
-                "function": {
-                    "name": part["name"],
-                    "arguments": part["arguments"] or "{}",
-                },
-            })
-
-        api_messages.append({
-            "role": "assistant",
-            "content": full_text,
-            "tool_calls": tool_calls,
-        })
-
-        screenshot_messages = []
-        for tool_call in tool_calls:
-            if cancelled():
-                yield ("__cancelled__", full_text)
-                return
-            function = tool_call["function"]
+            Yields ("text", token) for each text token, then a final
+            ("result", text, tool_call_parts). On cancellation yields
+            ("cancelled",) instead.
+            """
+            response = self.client.chat.completions.create(
+                model=selected_model,
+                max_tokens=1024,
+                messages=api_messages,
+                tools=tools,
+                tool_choice="auto",
+                stream=True,
+            )
+            text = ""
+            parts: dict[int, dict] = {}
             try:
-                args = json.loads(function["arguments"])
-                if not isinstance(args, dict):
-                    args = {}
-            except json.JSONDecodeError:
-                args = {}
+                for chunk in response:
+                    if cancelled():
+                        yield ("cancelled",)
+                        return
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+                    if delta.content:
+                        text += delta.content
+                        yield ("text", delta.content)
+                    for tool_delta in (getattr(delta, "tool_calls", None) or []):
+                        index = getattr(tool_delta, "index", 0) or 0
+                        part = parts.setdefault(index, {
+                            "id": "",
+                            "name": "",
+                            "arguments": "",
+                        })
+                        if getattr(tool_delta, "id", None):
+                            part["id"] = tool_delta.id
+                        function = getattr(tool_delta, "function", None)
+                        if function:
+                            if getattr(function, "name", None):
+                                part["name"] += function.name
+                            if getattr(function, "arguments", None):
+                                part["arguments"] += function.arguments
+            finally:
+                close_stream(response)
+            yield ("result", text, parts)
 
-            yield ("__status__", f"tool:{function['name']}")
-            approval_granted = False
-            if tool_requires_approval(function["name"]):
-                approval = create_tool_approval(
-                    function["name"], args, request_id or "unknown"
-                )
-                yield ("__approval__", approval)
-                approval_granted = wait_for_tool_approval(
-                    approval["approval_id"], cancel_event=cancel_event
-                )
-                if cancelled():
-                    yield ("__cancelled__", full_text)
+        all_text = ""
+        seen_calls: set[tuple] = set()
+        previous_results: dict[tuple, dict] = {}
+        max_rounds = config.MAX_TOOL_ROUNDS
+
+        for round_num in range(1, max_rounds + 1):
+            if cancelled():
+                yield ("__cancelled__", all_text)
+                return
+            if round_num > 1:
+                yield ("__round__", {"round": round_num, "max": max_rounds})
+            yield ("__status__", "thinking")
+
+            # Token budget guard before growing the context any further.
+            estimated = sum(len(json.dumps(m, ensure_ascii=False))
+                            for m in api_messages) // 3
+            if estimated > config.MAX_CONTEXT_TOKENS * 0.85:
+                break
+
+            round_text = ""
+            tool_call_parts: dict[int, dict] = {}
+            for item in stream_tool_request():
+                if item[0] == "cancelled":
+                    yield ("__cancelled__", all_text)
                     return
-                if not approval_granted:
-                    result = {"success": False, "message": "用户拒绝或确认已超时"}
+                if item[0] == "text":
+                    token = item[1]
+                    round_text += token
+                    all_text += token
+                    yield token
                 else:
-                    result = execute_tool(
-                        function["name"], args, request_id=request_id,
-                        tool_call_id=tool_call["id"], approval_granted=True,
-                    )
-            else:
-                result = execute_tool(
-                    function["name"], args, request_id=request_id,
-                    tool_call_id=tool_call["id"], approval_granted=False,
-                )
-            image_base64 = result.get("image_base64") if isinstance(result, dict) else None
-            tool_result = dict(result) if isinstance(result, dict) else {"result": result}
-            tool_result.pop("image_base64", None)
-            api_messages.append({
-                "role": "tool",
-                "tool_call_id": tool_call["id"],
-                "content": json.dumps(tool_result, ensure_ascii=False),
-            })
-            if image_base64:
-                screenshot_messages.append({
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "这是工具刚截取的屏幕。请结合工具结果回答用户。"},
-                        {"type": "image_url", "image_url": {
-                            "url": f"data:image/png;base64,{image_base64}"
-                        }},
-                    ],
+                    tool_call_parts = item[2]
+
+            if cancelled():
+                yield ("__cancelled__", all_text)
+                return
+
+            if not tool_call_parts:
+                yield ("__done__", all_text)
+                return
+
+            tool_calls = []
+            for index in sorted(tool_call_parts):
+                part = tool_call_parts[index]
+                call_id = part["id"] or f"tool_{request_id or 'request'}_{round_num}_{index}"
+                tool_calls.append({
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": part["name"],
+                        "arguments": part["arguments"] or "{}",
+                    },
                 })
 
-        api_messages.extend(screenshot_messages)
+            api_messages.append({
+                "role": "assistant",
+                "content": round_text,
+                "tool_calls": tool_calls,
+            })
+
+            # Execute tools (approval flow unchanged).
+            screenshot_messages = []
+            all_repeated = True
+            for tool_call in tool_calls:
+                if cancelled():
+                    yield ("__cancelled__", all_text)
+                    return
+                function = tool_call["function"]
+                try:
+                    args = json.loads(function["arguments"])
+                    if not isinstance(args, dict):
+                        args = {}
+                except json.JSONDecodeError:
+                    args = {}
+
+                fingerprint = (
+                    function["name"],
+                    json.dumps(args, sort_keys=True, ensure_ascii=False),
+                )
+                if fingerprint not in seen_calls:
+                    all_repeated = False
+                    seen_calls.add(fingerprint)
+
+                name = function["name"]
+                if fingerprint in previous_results:
+                    result = previous_results[fingerprint]
+                else:
+                    yield ("__status__", f"tool:{name}")
+                    needs_approval = tool_requires_approval(name)
+                    approved = False
+                    if needs_approval:
+                        approval = create_tool_approval(name, args, request_id or "unknown")
+                        yield ("__approval__", approval)
+                        approved = wait_for_tool_approval(
+                            approval["approval_id"], cancel_event=cancel_event
+                        )
+                    if cancelled():
+                        yield ("__cancelled__", all_text)
+                        return
+                    if needs_approval and not approved:
+                        result = {"success": False, "message": "用户拒绝或确认已超时"}
+                        previous_results[fingerprint] = result
+                    else:
+                        result = execute_tool(
+                            name, args, request_id=request_id, tool_call_id=tool_call["id"],
+                            approval_granted=approved, conversation_id=conversation_id,
+                        )
+                        if name in SIDE_EFFECT_TOOLS:
+                            previous_results[fingerprint] = result
+                image_base64 = result.get("image_base64") if isinstance(result, dict) else None
+                tool_result = dict(result) if isinstance(result, dict) else {"result": result}
+                tool_result.pop("image_base64", None)
+                api_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call["id"],
+                    "content": json.dumps(tool_result, ensure_ascii=False),
+                })
+                if image_base64:
+                    screenshot_messages.append({
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "这是工具刚截取的屏幕。请结合工具结果回答用户。"},
+                            {"type": "image_url", "image_url": {
+                                "url": f"data:image/png;base64,{image_base64}"
+                            }},
+                        ],
+                    })
+
+            api_messages.extend(screenshot_messages)
+
+            # Loop guard: every tool this round was already executed before.
+            if all_repeated:
+                break
+
+        # Forced final text-only response after the loop exits.
+        if cancelled():
+            yield ("__cancelled__", all_text)
+            return
         yield ("__status__", "generating")
         final_response = self.client.chat.completions.create(
             model=selected_model,
@@ -239,8 +305,7 @@ class LLMClient:
         try:
             for chunk in final_response:
                 if cancelled():
-                    close_stream(final_response)
-                    yield ("__cancelled__", final_text)
+                    yield ("__cancelled__", all_text + final_text)
                     return
                 if not chunk.choices:
                     continue
@@ -250,7 +315,8 @@ class LLMClient:
                     yield content
         finally:
             close_stream(final_response)
-        yield ("__done__", final_text)
+        all_text += final_text
+        yield ("__done__", all_text)
 
 
 # 懒初始化单例

@@ -42,6 +42,19 @@ MODELS = (
         ),
         "required": ("tokens.txt", "model.int8.onnx"),
     },
+    {
+        "name": "vits-melo-tts-zh_en",
+        "url": (
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
+            "vits-melo-tts-zh_en.tar.bz2"
+        ),
+        "required": (
+            "model.onnx",
+            "tokens.txt",
+            "lexicon.txt",
+        ),
+        "required_dirs": ("dict",),
+    },
 )
 
 VAD_URL = (
@@ -88,14 +101,21 @@ def _safe_extract(archive: Path, output_dir: Path) -> None:
             bundle.extractall(output_dir)
 
 
-def _verify_model(directory: Path, required: tuple[str, ...]) -> bool:
-    return all((directory / name).is_file() and (directory / name).stat().st_size > 0
-               for name in required)
+def _verify_model(directory: Path, required: tuple[str, ...],
+                 required_dirs: tuple[str, ...] = ()) -> bool:
+    files_ok = all((directory / name).is_file() and (directory / name).stat().st_size > 0
+                   for name in required)
+    dirs_ok = all(
+        (directory / d).is_dir() and any((directory / d).iterdir())
+        for d in required_dirs
+    )
+    return files_ok and dirs_ok
 
 
 def install_model(spec: dict) -> None:
     target = MODEL_ROOT / spec["name"]
-    if _verify_model(target, spec["required"]):
+    required_dirs = spec.get("required_dirs", ())
+    if _verify_model(target, spec["required"], required_dirs):
         print(f"Ready: {spec['name']}")
         return
     if target.exists():
@@ -113,13 +133,13 @@ def install_model(spec: dict) -> None:
         print(f"Extracting {archive.name} ...")
         _safe_extract(archive, temp_dir)
         extracted = temp_dir / spec["name"]
-        if not _verify_model(extracted, spec["required"]):
+        if not _verify_model(extracted, spec["required"], required_dirs):
             matches = [path.parent for path in temp_dir.rglob(spec["required"][0])]
             extracted = next(
-                (path for path in matches if _verify_model(path, spec["required"])),
+                (path for path in matches if _verify_model(path, spec["required"], required_dirs)),
                 extracted,
             )
-        if not _verify_model(extracted, spec["required"]):
+        if not _verify_model(extracted, spec["required"], required_dirs):
             raise RuntimeError(f"Downloaded archive is missing required files: {archive}")
         shutil.move(str(extracted), str(target))
     print(f"Installed: {target}")
