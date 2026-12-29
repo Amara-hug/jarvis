@@ -41,7 +41,7 @@ class LLMStreamingTests(unittest.TestCase):
         stream = FakeStream(chunk("你"), chunk("好"))
         llm, completions = self.client_with(stream)
         output = list(llm.chat_with_tools("system", [{"role": "user", "content": "hi"}], []))
-        self.assertEqual(output, ["你", "好", ("__done__", "你好")])
+        self.assertEqual(output, [("__status__", "thinking"), "你", "好", ("__done__", "你好")])
         self.assertEqual(len(completions.calls), 1)
         self.assertTrue(stream.closed)
 
@@ -60,9 +60,9 @@ class LLMStreamingTests(unittest.TestCase):
         self.assertEqual(output[-1], ("__done__", "完成"))
         self.assertEqual(len(completions.calls), 2)
 
-    def test_cancel_closes_active_stream(self):
+    def test_pre_cancel_never_creates_a_stream(self):
         stream = FakeStream(chunk("不会输出"))
-        llm, _ = self.client_with(stream)
+        llm, completions = self.client_with(stream)
         cancelled = threading.Event()
         cancelled.set()
         output = list(llm.chat_with_tools(
@@ -70,7 +70,31 @@ class LLMStreamingTests(unittest.TestCase):
             cancel_event=cancelled,
         ))
         self.assertEqual(output, [("__cancelled__", "")])
+        self.assertEqual(completions.calls, [])
+
+    def test_cancel_closes_active_stream(self):
+        stream = FakeStream(chunk("开头"), chunk("后续"))
+        llm, _ = self.client_with(stream)
+        cancelled = threading.Event()
+        output = llm.chat_with_tools("system", [], [], cancel_event=cancelled)
+        self.assertEqual(next(output), ("__status__", "thinking"))
+        self.assertEqual(next(output), "开头")
+        cancelled.set()
+        self.assertEqual(list(output), [("__cancelled__", "开头")])
         self.assertTrue(stream.closed)
+
+    def test_repeated_timer_in_multiple_rounds_runs_once(self):
+        def call(call_id):
+            function = SimpleNamespace(name="set_timer", arguments='{"duration_seconds":60,"message":"test"}')
+            return FakeStream(chunk(tool_calls=[SimpleNamespace(index=0, id=call_id, function=function)]))
+
+        llm, completions = self.client_with(call("one"), call("two"), FakeStream(chunk("完成")))
+        with patch("jarvis.tools.execute_tool", return_value={"success": True}) as execute:
+            output = list(llm.chat_with_tools("system", [], [{}], request_id="test"))
+        self.assertEqual(execute.call_count, 1)
+        self.assertEqual(output[-1], ("__done__", "完成"))
+        messages = completions.calls[-1]["messages"]
+        self.assertEqual([m["tool_call_id"] for m in messages if m["role"] == "tool"], ["one", "two"])
 
 
 if __name__ == "__main__":

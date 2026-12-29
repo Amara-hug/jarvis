@@ -61,6 +61,42 @@ class LongTermMemoryTests(unittest.TestCase):
     def test_token_estimator_handles_mixed_text(self):
         self.assertGreaterEqual(estimate_token_count("你好 Jarvis 2026"), 5)
 
+    def test_long_chinese_reply_stays_in_budget(self):
+        self.memory.save_exchange("a", "r1", "测试", "长" * 5000 + "结束")
+        turns = self.memory.get_conversation_context("a", "长", token_budget=1000)
+        self.assertTrue(turns[-1]["content"].endswith("结束"))
+        self.assertLessEqual(sum(estimate_token_count(t["content"]) + 6 for t in turns), 1000)
+        self.assertEqual(self.memory.get_conversation_context("a", "测试", token_budget=0), [])
+
+    def test_search_is_case_insensitive_and_scoped_even_without_fts(self):
+        self.memory.save_exchange("a", "r1", "PyCharm 的项目叫 Blue_Plan", "没问题")
+        self.memory.save_exchange("b", "r1", "PyCharm 其他项目", "已收到")
+        self.memory.save_exchange("a", "r1", "不允许覆盖", "无效")
+        for enabled in {False, self.memory._fts}:
+            with self.subTest(fts=enabled):
+                self.memory._fts = enabled
+                for term in ("pycharm", "Blue_Plan", "项目", "蓝图 OR PyCharm"):
+                    found = self.memory.search_conversation("a", term)
+                    self.assertEqual([t["content"] for t in found], ["PyCharm 的项目叫 Blue_Plan"])
+
+    def test_existing_rows_backfill_and_clear_with_the_index(self):
+        if not self.memory._fts:
+            self.skipTest("SQLite build lacks FTS5")
+        self.memory._fts = False
+        self.memory.save_exchange("a", "1", "旧项目星河", "已保存")
+        self.memory.save_exchange("b", "2", "旧项目星河", "其他会话")
+        store = LongTermMemory()
+        try:
+            self.assertEqual(len(store.search_conversation("a", "星河")), 1)
+            store.clear_conversation("a")
+            self.assertEqual(store.search_conversation("a", "星河"), [])
+            self.assertEqual(len(store.search_conversation("b", "星河")), 1)
+            self.assertEqual(store._execute("SELECT count(*) FROM conversation_search").fetchone()[0], 2)
+            store.clear_conversation()
+            self.assertEqual(store._execute("SELECT count(*) FROM conversation_search").fetchone()[0], 0)
+        finally:
+            store._get_conn().close()
+
     def test_tool_result_idempotency_survives_store_recreation(self):
         self.memory.save_tool_result("req:call", "set_timer", {"success": True, "id": "r1"})
         other = LongTermMemory()
