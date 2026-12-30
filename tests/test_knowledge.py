@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from jarvis.config import config
 from jarvis.knowledge import MAX_BYTES, KnowledgeTask, retrieve
-from jarvis.orchestrator import knowledge_reply, route_intent
+from jarvis.memory.long_term import long_term
+from jarvis.orchestrator import assistant_reply, route_intent
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -26,7 +27,7 @@ class KnowledgeTests(unittest.TestCase):
         return p.start()
 
     def answer(self, message):
-        events = list(knowledge_reply(route_intent(message), Event()))
+        events = list(assistant_reply(route_intent(message), Event(), long_term))
         text = "".join(e for e in events if isinstance(e, str))
         self.assertEqual(events[-1], ("__done__", text))
         return text
@@ -122,7 +123,7 @@ class KnowledgeTests(unittest.TestCase):
         cancel = Event()
         cancel.set()
         task = route_intent("/kb ask 本地")
-        self.assertEqual(list(knowledge_reply(task, cancel)), [("__cancelled__", "")])
+        self.assertEqual(list(assistant_reply(task, cancel, long_term)), [("__cancelled__", "")])
         with patch.object(config, "AGENT_TIMEOUT_SECONDS", 0):
             self.assertIn("超时", self.answer("问知识库 本地"))
         self.llm.chat.assert_not_called()

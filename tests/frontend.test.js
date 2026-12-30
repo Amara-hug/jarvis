@@ -502,3 +502,18 @@ for (const name of ['index', 'pet', 'immersive']) {
     assert.deepEqual(spoken, []);
   });
 }
+
+test('agenda shortcuts preserve the draft and send only the chosen command', async () => {
+  const { ctx, input, callbacks } = webVoice();
+  const queries = [];
+  ctx.fetch = async (_, options) => {
+    queries.push(JSON.parse(options.body).message);
+    return stream('event: meta\ndata: {"text_only":true}\n\nevent: done\ndata: {"text":"日程"}\n\n');
+  };
+  input.value = '尚未发送的内容';
+  await ctx.sendQuick('/agenda');
+  await ctx.sendQuick('/brief');
+  assert.deepEqual(queries, ['/agenda', '/brief']);
+  assert.equal(input.value, '尚未发送的内容');
+  assert.deepEqual(callbacks, []);
+});

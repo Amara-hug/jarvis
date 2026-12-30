@@ -63,6 +63,9 @@
     border-bottom: 1px solid var(--border);
   }
 
+  .agenda-actions { display: flex; gap: 8px; }
+  .agenda-actions .btn { flex: 1; text-align: center; padding-inline: 4px; }
+
   .sidebar-section h3 {
     font-size: 11px;
     text-transform: uppercase;
@@ -402,11 +405,15 @@
 <aside class="sidebar">
   <div class="sidebar-header">
     <h1>JARVIS</h1>
-    <div class="subtitle">私人管家系统 v1.2</div>
+    <div class="subtitle">私人管家系统 v1.2.1</div>
   </div>
 
   <div class="sidebar-section">
     <h3>操作</h3>
+    <div class="agenda-actions">
+      <button class="btn" onclick="sendQuick('/agenda')" title="查看今天的本机提醒">今日日程</button>
+      <button class="btn" onclick="sendQuick('/brief')" title="按下一条提醒查找本地资料">今日简报</button>
+    </div>
     <button class="btn" onclick="clearMemory()">清除对话上下文</button>
     <button class="btn danger" onclick="refreshProfile()">刷新用户画像</button>
     <label class="continuous-voice">
@@ -639,14 +646,14 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ── Send Message ───────────────────────────
-async function sendMessage(fromVoice = false) {
-  const text = inputEl.value.trim();
+async function sendMessage(fromVoice = false, quickText = null) {
+  const text = (quickText ?? inputEl.value).trim();
   if (!text || isStreaming) return;
 
   stopListening();
   const generation = voiceGeneration;
   const resume = fromVoice && continuousVoice.checked && voiceEnabled;
-  inputEl.value = '';
+  if (quickText === null) inputEl.value = '';
   removeEmptyState();
   addMessage('user', text);
   isStreaming = true;
@@ -723,8 +730,7 @@ function removeEmptyState() {
 }
 
 function sendQuick(text) {
-  inputEl.value = text;
-  sendMessage();
+  return sendMessage(false, text);
 }
 
 function escapeHtml(s) {

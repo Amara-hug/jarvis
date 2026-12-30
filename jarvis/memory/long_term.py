@@ -489,6 +489,17 @@ class LongTermMemory:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def reminders_between(self, start: float, end: float, now: float, limit: int) -> list[dict]:
+        """Read a calendar window without claiming or rescheduling notifications."""
+        rows = self._execute(
+            """SELECT message, fire_at, status, count(*) OVER () AS total
+               FROM reminders
+               WHERE status IN ('pending', 'fired') AND fire_at >= ? AND fire_at < ?
+               ORDER BY status = 'pending' DESC, fire_at > ? DESC, fire_at, id LIMIT ?""",
+            (start, end, now, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def cancel_reminder(self, reminder_id: str) -> bool:
         cursor = self._execute(
             """UPDATE reminders SET status = 'cancelled'

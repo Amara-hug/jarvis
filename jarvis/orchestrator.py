@@ -1,13 +1,17 @@
-"""Route explicit knowledge requests, then optionally synthesize a tool-free answer."""
+"""Route local requests and combine agenda and knowledge results without tool calls."""
 
 import json
 import re
+from datetime import datetime
 from threading import Event
+from time import monotonic
 
+from jarvis.agenda import AgendaTask, USAGE, date_range, parse_agenda, read_agenda
 from jarvis.config import config
+from jarvis.dispatch import AgentTask, dispatch
 from jarvis.knowledge import KnowledgeTask, retrieve
 from jarvis.llm import get_llm
-from jarvis.memory.long_term import estimate_token_count
+from jarvis.memory.long_term import LongTermMemory, estimate_token_count
 
 HELP = ("将 UTF-8 的 .md 或 .txt 文件放入项目的 knowledge 文件夹。\n"
         "输入 /kb 语音唤醒 查看本地原文。\n"
@@ -17,7 +21,7 @@ PROMPT = """你是私人助手 Jarvis。请简明回答用户的问题，只依�
 不要输出文件名或另列来源，系统会附上来源。"""
 
 
-def route_intent(message: str) -> KnowledgeTask | None:
+def route_intent(message: str) -> KnowledgeTask | AgendaTask | None:
     """Ordinary chat never needs a classifier request or a directory scan."""
     command = re.match(r"^/kb(?=\s|$)\s*(?:(ask)(?=\s|$)\s*)?", message.strip(), re.I)
     if command:
@@ -28,7 +32,7 @@ def route_intent(message: str) -> KnowledgeTask | None:
             message.strip(),
         )
         if not command:
-            return None
+            return parse_agenda(message)
         ask = command[1] == "问"
     query = command.string[command.end():].strip()
     if not query:
@@ -80,14 +84,25 @@ def _excerpts(passages):
     return "\n\n".join(f"[{i}] {p.source}\n{p.text}" for i, p in enumerate(passages, 1))
 
 
-def _answer(task, cancel):
+def _knowledge_answer(task, cancel):
     if len(task.query) > 512:
         yield "知识库问题请控制在 512 个字符以内。"
         return
     yield ("__status__", "knowledge")
-    result = retrieve(task, cancel)
-    if cancel.is_set():
+    results = dispatch([_knowledge_job(task)], cancel, monotonic() + config.AGENT_TIMEOUT_SECONDS)
+    if results:
+        yield from _knowledge_text(task, results["知识库"], cancel)
+
+
+def _knowledge_job(task):
+    return AgentTask("知识库", lambda stop: retrieve(task, stop))
+
+
+def _knowledge_text(task, outcome, cancel):
+    if outcome.error:
+        yield outcome.error
         return
+    result = outcome.data
     if result.warning:
         yield result.warning + "\n"
     if not result.files:
@@ -107,11 +122,55 @@ def _answer(task, cancel):
         yield f"\n（已跳过 {result.skipped} 个文件，请检查格式、大小和读取权限。）"
 
 
-def knowledge_reply(task: KnowledgeTask, cancel: Event):
+def _agenda_answer(task: AgendaTask, cancel: Event, store: LongTermMemory):
+    now = datetime.now()
+    try:
+        start, end = date_range(task.period, now.date())
+    except (ValueError, OverflowError):
+        yield "无法识别日期。" + USAGE
+        return
+    if task.topic and len(task.topic) > 512:
+        yield "简报主题请控制在 512 个字符以内。"
+        return
+    yield ("__status__", "agenda")
+    deadline = monotonic() + config.AGENT_TIMEOUT_SECONDS
+    jobs = [AgentTask("日程", lambda _: read_agenda(store, start, end, now))]
+    if task.topic:
+        jobs.append(_knowledge_job(KnowledgeTask("search", task.topic)))
+    results = dispatch(jobs, cancel, deadline)
+    if not results:
+        return
+    agenda = results["日程"]
+    yield agenda.error or agenda.data.text
+    if task.topic is None or cancel.is_set():
+        return
+
+    # A topic-free briefing depends on the schedule. Treat reminder text solely
+    # as a literal search string, even if it looks like a command or a prompt.
+    topic = task.topic
+    if not topic:
+        if agenda.error:
+            yield "\n\n无法确定检索主题。可用 /brief 今天 关键词 指定资料。"
+            return
+        topic = agenda.data.next_topic
+        if not topic:
+            yield "\n\n没有即将触发的提醒，未检索资料。可用 /brief 今天 关键词 指定主题。"
+            return
+        yield ("__status__", "knowledge")
+        results = dispatch([_knowledge_job(KnowledgeTask("search", topic))], cancel, deadline)
+        if not results:
+            return
+    yield f"\n\n本地资料 · {topic}\n"
+    yield from _knowledge_text(KnowledgeTask("search", topic), results["知识库"], cancel)
+
+
+def assistant_reply(task: KnowledgeTask | AgendaTask, cancel: Event, store: LongTermMemory):
     """Use the same stream contract as the ordinary tool loop."""
     chunks = []
     if not cancel.is_set():
-        for chunk in _answer(task, cancel):
+        stream = (_agenda_answer(task, cancel, store) if isinstance(task, AgendaTask)
+                  else _knowledge_answer(task, cancel))
+        for chunk in stream:
             if cancel.is_set():
                 break
             if isinstance(chunk, str):

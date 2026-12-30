@@ -19,7 +19,7 @@ from rich.live import Live
 from rich.text import Text
 
 from jarvis.llm import get_llm
-from jarvis.orchestrator import knowledge_reply, route_intent
+from jarvis.orchestrator import assistant_reply, route_intent
 from jarvis.persona import (
     build_system_prompt,
     detect_emotion,
@@ -40,7 +40,7 @@ def print_banner():
     console.print(
         Panel.fit(
             "[bold cyan]J A R V I S[/bold cyan]\n"
-            "[dim]私人管家系统 v1.2[/dim]",
+            "[dim]私人管家系统 v1.2.1[/dim]",
             border_style="cyan",
             padding=(1, 3),
         )
@@ -57,6 +57,8 @@ def print_help():
   [cyan]/clear[/cyan]    清除短期记忆 (重新开始对话上下文)
   [cyan]/profile[/cyan]  查看我的长期画像
   [cyan]/forget K[/cyan] 删除指定画像，重名时使用 /forget --id ID
+  [cyan]/agenda[/cyan]   查看今天的本机提醒，可指定明天、本周或日期
+  [cyan]/brief[/cyan]    整理日程和本地资料，例如 /brief 明天 项目评审
   [cyan]/kb[/cyan]       查看知识库，/kb 关键词 在本地查原文
   [cyan]/kb ask[/cyan]   将问题和匹配原文发给 DeepSeek 归纳
   [cyan]/mood[/cyan]     切换情绪检测显示
@@ -148,7 +150,7 @@ def run_cli(stream: bool = True, debug: bool = False):
         task = route_intent(user_input)
         if task:
             console.print("[bold cyan]Jarvis[/bold cyan]")
-            for chunk in knowledge_reply(task, Event()):
+            for chunk in assistant_reply(task, Event(), long_term):
                 if isinstance(chunk, str) and stream:
                     console.print(Text(chunk), end="", soft_wrap=True)
                 elif isinstance(chunk, tuple) and chunk[0] == "__done__" and not stream:
@@ -183,7 +185,7 @@ def run_cli(stream: bool = True, debug: bool = False):
 
         # ── 对话处理 ──────────────────────────────────
         if not config.DEEPSEEK_API_KEY:
-            console.print("请配置 DEEPSEEK_API_KEY 后再聊天。仍可用 /kb 查看本地文档。")
+            console.print("请配置 DEEPSEEK_API_KEY 后再聊天。仍可用 /kb、/agenda 和 /brief。")
             continue
         revision = long_term.reserve_profile_revision()
         messages.append({"role": "user", "content": user_input})

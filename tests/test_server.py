@@ -6,6 +6,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from datetime import date, datetime, time, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -99,6 +100,50 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(result.status_code, 200)
         return events(result.text)
+
+    async def test_local_agenda_is_read_only_and_excludes_cancelled_and_next_day(self):
+        day = datetime.combine(date.today(), time.min)
+        self.db.create_reminder("已送达", day.timestamp())
+        self.db.get_due_reminders(day.timestamp())
+        self.db.create_reminder("项目评审", (day + timedelta(hours=10)).timestamp())
+        self.db.create_reminder("下一天", (day + timedelta(days=1)).timestamp())
+        self.db.cancel_reminder(self.db.create_reminder("已取消", day.timestamp()))
+        pending = self.db.list_reminders()
+        with patch("jarvis.orchestrator.retrieve") as lookup:
+            response = await self.chat("今天有什么安排？", "today")
+            lookup.assert_not_called()
+        self.assertTrue(response[0][1]["text_only"])
+        text = response[-1][1]["text"]
+        self.assertIn("10:00  项目评审", text)
+        self.assertIn("00:00  已送达（已触发）", text)
+        self.assertNotIn("下一天", text)
+        self.assertNotIn("已取消", text)
+        self.assertEqual(pending, self.db.list_reminders())
+        self.llm.chat_with_tools.assert_not_called()
+        self.assertEqual(self.db.get_conversation_context("default", "项目评审"), [])
+
+    async def test_brief_scopes_reminders_and_aggregates_local_sources(self):
+        day = datetime.combine(date.today() + timedelta(days=1), time.min)
+        root = Path(config.SQLITE_PATH).parent
+        self.replace(config, "KNOWLEDGE_DIR", root)
+        (root / "launch.md").write_text("评审材料准备预算表。", encoding="utf-8")
+        for n in range(21):
+            self.db.create_reminder(f"评审材料{n}", (day + timedelta(minutes=n)).timestamp())
+        with patch("jarvis.orchestrator.get_llm") as llm_client:
+            response = await self.chat("/brief 明天", "brief", "desktop")
+            llm_client.assert_not_called()
+        text = response[-1][1]["text"]
+        self.assertIn("共 21 条", text)
+        self.assertIn("本地资料 · 评审材料0", text)
+        self.assertIn("预算表", text)
+        self.assertIn("launch.md · 第 1 行", text)
+        self.assertNotIn("评审材料20", text)
+        self.assertEqual(len(self.db.list_reminders()), 21)
+        replay = await self.chat("/brief 明天", "brief", "desktop")
+        self.assertTrue(replay[0][1]["cached"])
+        self.assertTrue(replay[0][1]["text_only"])
+        self.assertEqual(response[-1], replay[-1])
+        self.llm.chat_with_tools.assert_not_called()
 
     async def test_knowledge_ask_through_openai_stream_and_chat_api(self):
         from openai import OpenAI

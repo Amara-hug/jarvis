@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from jarvis.config import RuntimeConfig, config
 from jarvis.memory.long_term import long_term
-from jarvis.orchestrator import knowledge_reply, route_intent
+from jarvis.orchestrator import assistant_reply, route_intent
 from jarvis.diagnostics import configure_logging, record_metric, runtime_checks
 
 configure_logging()
@@ -147,7 +147,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Jarvis", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="Jarvis", version="1.2.1", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):
@@ -180,7 +180,7 @@ def _run_reply(loop, queue, slots, cancel_event, task, **kwargs):
 
     try:
         if task is not None:
-            stream = knowledge_reply(task, cancel_event)
+            stream = assistant_reply(task, cancel_event, long_term)
         else:
             from jarvis.tools import TOOLS
             from jarvis.llm import get_llm
