@@ -2564,6 +2564,7 @@ async function processUserInput(text) {
   startTypewriter(jarvisBubble);
 
   let fullText = '';
+  let textOnly = false;
   let startedSpeaking = false;
   let receivedAnyText = false;
   let lastError = null;
@@ -2592,14 +2593,16 @@ async function processUserInput(text) {
 
       for await (const [event, data] of window.jarvisChat.events(resp)) {
         if (chatController.signal.aborted || activeChatRequestId !== requestId) return;
-        if (event === 'text') {
+        if (event === 'meta') {
+          textOnly = Boolean(data.text_only);
+        } else if (event === 'text') {
           if (!startedSpeaking) {
             setState(STATE.SPEAKING);
             startedSpeaking = true;
           }
           receivedAnyText = true;
           fullText += data.text;
-          speechStream.push(data.text);
+          if (!textOnly) speechStream.push(data.text);
           updateTypewriter(fullText, jarvisBubble);
         } else if (event === 'error') {
           fullText = '出了点问题: ' + data.message;
@@ -2616,7 +2619,7 @@ async function processUserInput(text) {
         } else if (event === 'cancelled') {
           throw new DOMException('Chat cancelled', 'AbortError');
         } else if (event === 'done' && data.text && data.text !== fullText) {
-          if (data.text.startsWith(fullText)) speechStream.push(data.text.slice(fullText.length));
+          if (!textOnly && data.text.startsWith(fullText)) speechStream.push(data.text.slice(fullText.length));
           fullText = data.text;
           updateTypewriter(fullText, jarvisBubble);
         }

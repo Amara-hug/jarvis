@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from jarvis.config import RuntimeConfig, config
 from jarvis.memory.long_term import long_term
+from jarvis.orchestrator import knowledge_reply, route_intent
 from jarvis.diagnostics import configure_logging, record_metric, runtime_checks
 
 configure_logging()
@@ -52,7 +53,7 @@ _states: OrderedDict[str, _ConversationState] = OrderedDict()
 
 
 def _begin_exchange(conversation_id, request_id):
-    cached = long_term.get_completed_response(conversation_id, request_id)
+    cached = long_term.get_completed_turn(conversation_id, request_id)
     # Reserve before streaming so edits and deletions win even if the
     # original response hasn't reached the background queue yet.
     return cached, long_term.reserve_profile_revision() if cached is None else None
@@ -146,7 +147,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Jarvis", version="1.1.1", lifespan=lifespan)
+app = FastAPI(title="Jarvis", version="1.2.0", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):
@@ -169,7 +170,7 @@ def _sse(event: str, data: str) -> str:
     return f"event: {event}\ndata: {data}\n\n"
 
 
-def _run_llm(loop, queue, slots, cancel_event, **kwargs):
+def _run_reply(loop, queue, slots, cancel_event, task, **kwargs):
     """Bound both pending loop callbacks and queued chunks without dropping text."""
     def send(kind, payload):
         while not cancel_event.is_set():
@@ -178,12 +179,14 @@ def _run_llm(loop, queue, slots, cancel_event, **kwargs):
                 return
 
     try:
-        from jarvis.tools import TOOLS
-        from jarvis.llm import get_llm
+        if task is not None:
+            stream = knowledge_reply(task, cancel_event)
+        else:
+            from jarvis.tools import TOOLS
+            from jarvis.llm import get_llm
+            stream = get_llm().chat_with_tools(tools=TOOLS, cancel_event=cancel_event, **kwargs)
         chunks = []
-        for chunk in get_llm().chat_with_tools(
-            tools=TOOLS, cancel_event=cancel_event, **kwargs
-        ):
+        for chunk in stream:
             if isinstance(chunk, tuple):
                 name, value = chunk
                 kind = name.strip("_")
@@ -240,7 +243,11 @@ async def chat(req: ChatRequest, http_request: Request):
                 yield _sse("cancelled", json.dumps({"request_id": request_id}))
                 return
             if cached is not None:
-                yield _sse("meta", json.dumps({"request_id": request_id, "cached": True}))
+                yield _sse("meta", json.dumps({
+                    "request_id": request_id, "cached": True,
+                    "text_only": not cached["include_in_context"],
+                }))
+                cached = cached["content"]
                 if cached and not cancel_event.is_set():
                     yield _sse("text", json.dumps({"text": cached}))
                 if cancel_event.is_set():
@@ -251,20 +258,21 @@ async def chat(req: ChatRequest, http_request: Request):
                 yield _sse("done", json.dumps({"text": cached}))
                 return
 
-            yield _sse("meta", json.dumps({"request_id": request_id}))
-            prompt, messages = await asyncio.to_thread(
-                _prepare_chat, conversation_id, user_message, emotion
-            )
+            task = route_intent(user_message)
+            yield _sse("meta", json.dumps({"request_id": request_id, "text_only": task is not None}))
+            options = {}
+            if task is None:
+                prompt, messages = await asyncio.to_thread(
+                    _prepare_chat, conversation_id, user_message, emotion
+                )
+                options = dict(system_prompt=prompt, messages=messages, request_id=request_id,
+                               conversation_id=conversation_id)
             queue = asyncio.Queue()
             slots = threading.BoundedSemaphore(192)
             if not cancel_event.is_set():
                 loop.run_in_executor(
                     _llm_executor,
-                    lambda: _run_llm(
-                        loop, queue, slots, cancel_event, system_prompt=prompt,
-                        messages=messages, request_id=request_id,
-                        conversation_id=conversation_id,
-                    ),
+                    lambda: _run_reply(loop, queue, slots, cancel_event, task, **options),
                 )
             deadline = time.monotonic() + _CHAT_IDLE_SECONDS
             first_text = True
@@ -302,17 +310,20 @@ async def chat(req: ChatRequest, http_request: Request):
                     # Check cancellation before queuing the commit. A subsequent
                     # clear is serialized behind it on the same history executor.
                     await loop.run_in_executor(
-                        _history_executor, long_term.save_exchange, *key, user_message, payload
+                        _history_executor, lambda: long_term.save_exchange(
+                            *key, user_message, payload, include_in_context=task is None
+                        )
                     )
                     if cancel_event.is_set():
                         break
-                    with _request_lock:
-                        state.turns += 1
-                        turn = state.turns
-                    loop.run_in_executor(
-                        _background_executor, _analyze_turn, conversation_id,
-                        state, turn, user_message, payload, revision,
-                    )
+                    if task is None:
+                        with _request_lock:
+                            state.turns += 1
+                            turn = state.turns
+                        loop.run_in_executor(
+                            _background_executor, _analyze_turn, conversation_id,
+                            state, turn, user_message, payload, revision,
+                        )
                     outcome = "completed"
                     yield _sse("done", json.dumps({"text": payload}))
                     return

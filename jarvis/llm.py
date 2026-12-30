@@ -23,7 +23,7 @@ class LLMClient:
         return self._client
 
     def chat(self, system_prompt: str, messages: list[dict],
-             model: str | None = None, stream: bool = True):
+             model: str | None = None, stream: bool = True, cancel_event=None):
         """
         发送对话请求 (流式生成器).
 
@@ -38,6 +38,9 @@ class LLMClient:
         api_messages = [{"role": "system", "content": system_prompt}]
         api_messages += messages
 
+        if cancel_event and cancel_event.is_set():
+            yield ("__cancelled__", "")
+            return
         response = self.client.chat.completions.create(
             model=model,
             max_tokens=1024,
@@ -47,11 +50,19 @@ class LLMClient:
 
         if stream:
             full_text = ""
-            for chunk in response:
-                delta = chunk.choices[0].delta
-                if delta.content:
-                    full_text += delta.content
-                    yield delta.content
+            try:
+                for chunk in response:
+                    if cancel_event and cancel_event.is_set():
+                        yield ("__cancelled__", full_text)
+                        return
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+                    if delta.content:
+                        full_text += delta.content
+                        yield delta.content
+            finally:
+                response.close()
             yield ("__done__", full_text)
         else:
             text = response.choices[0].message.content

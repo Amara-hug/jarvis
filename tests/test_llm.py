@@ -37,6 +37,17 @@ class LLMStreamingTests(unittest.TestCase):
         llm._client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         return llm, completions
 
+    def test_tool_free_stream_cancels_and_closes(self):
+        stream = FakeStream(SimpleNamespace(choices=[]), chunk("开头"), chunk("后续"))
+        llm, completions = self.client_with(stream)
+        cancelled = threading.Event()
+        output = llm.chat("system", [], cancel_event=cancelled)
+        self.assertEqual(next(output), "开头")
+        cancelled.set()
+        self.assertEqual(list(output), [("__cancelled__", "开头")])
+        self.assertTrue(stream.closed)
+        self.assertNotIn("tools", completions.calls[0])
+
     def test_normal_chat_uses_one_streaming_request(self):
         stream = FakeStream(chunk("你"), chunk("好"))
         llm, completions = self.client_with(stream)

@@ -474,3 +474,31 @@ for (const reason of ['mute', 'hide', 'clear', 'typing', 'disable', 'blur']) {
     assert.equal(recognizers.length, 1);
   });
 }
+
+for (const name of ['index', 'pet', 'immersive']) {
+  test(name + ' shows knowledge results without passing documents to speech', async () => {
+    const { ctx, byId } = page(name);
+    const spoken = [];
+    const bubble = Object.assign(element(), {childNodes: [], querySelector() { return null; }});
+    ctx.document.createTextNode = text => ({textContent: text});
+    ctx.createChatBubble = () => bubble;
+    ctx.setState = ctx.startTypewriter = ctx.finishTypewriter = ctx.refreshProfile =
+      ctx.removeEmptyState = ctx.cancelActiveChat = ctx.dismissToolApproval = () => {};
+    ctx.updateTypewriter = ctx.showPetText = text => { bubble.textContent = text; };
+    ctx.createChatRequestId = () => 'kb';
+    ctx.addMessage = () => ({querySelector: () => bubble});
+    ctx.speakText = text => spoken.push(text);
+    ctx.createStreamingSpeech = () => ({push: ctx.speakText, finish() {}});
+    ctx.fetch = async () => stream(
+      'event: meta\ndata: {"text_only":true}\n\nevent: text\ndata: {"text":"内部"}\n\n' +
+      'event: done\ndata: {"text":"内部文件"}\n\n');
+    if (name === 'index') {
+      byId('userInput').value = '/kb 文件';
+      await ctx.sendMessage();
+    } else {
+      await ctx.processUserInput('/kb 文件');
+    }
+    assert.equal(bubble.textContent, '内部文件');
+    assert.deepEqual(spoken, []);
+  });
+}

@@ -216,6 +216,7 @@
   }
 
   .bubble {
+    white-space: pre-wrap;
     padding: 12px 16px;
     border-radius: 12px;
     font-size: 14px;
@@ -401,7 +402,7 @@
 <aside class="sidebar">
   <div class="sidebar-header">
     <h1>JARVIS</h1>
-    <div class="subtitle">私人管家系统 v1.1.1</div>
+    <div class="subtitle">私人管家系统 v1.2</div>
   </div>
 
   <div class="sidebar-section">
@@ -438,6 +439,7 @@
     <span onclick="sendQuick('今天天气怎么样')">🌤 天气</span>
     <span onclick="sendQuick('帮我总结一下今天')">📋 总结</span>
     <span onclick="sendQuick('给我讲个笑话')">😂 笑话</span>
+    <span onclick="sendQuick('/kb')" title="查看文档和提问方式">📚 知识库</span>
     <span onclick="sendQuick('你有什么功能')">❓ 功能</span>
   </div>
 
@@ -653,6 +655,7 @@ async function sendMessage(fromVoice = false) {
   const jarvisMsg = addMessage('jarvis', '', true);
   const bubble = jarvisMsg.querySelector('.bubble');
   let fullText = '';
+  let textOnly = false;
   try {
     const resp = await fetch('/api/chat', {
       method: 'POST',
@@ -662,7 +665,9 @@ async function sendMessage(fromVoice = false) {
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
 
     for await (const [event, data] of window.jarvisChat.events(resp)) {
-      if (event === 'approval') {
+      if (event === 'meta') {
+        textOnly = Boolean(data.text_only);
+      } else if (event === 'approval') {
         const allowed = confirm(data.detail || '是否允许本次操作？');
         await window.jarvisChat.decide(data, allowed);
       } else if (event === 'text' || event === 'done') {
@@ -687,7 +692,7 @@ async function sendMessage(fromVoice = false) {
   refreshProfile();
   inputEl.focus();
 
-  if (fullText && generation === voiceGeneration) {
+  if (!textOnly && fullText && generation === voiceGeneration) {
     speakText(fullText, resume ? () => resumeAfterSpeech(generation) : null);
   }
 }

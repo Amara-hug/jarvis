@@ -100,6 +100,61 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 200)
         return events(result.text)
 
+    async def test_knowledge_ask_through_openai_stream_and_chat_api(self):
+        from openai import OpenAI
+        root = Path(config.SQLITE_PATH).parent
+        self.replace(config, "KNOWLEDGE_DIR", root)
+        self.replace(config, "DEEPSEEK_API_KEY", "offline-test")
+        (root / "guide.md").write_text("报销期限为七天。", encoding="utf-8")
+        requests = []
+
+        def reply(request):
+            requests.append(json.loads(request.content))
+            data = {"choices": [{"index": 0, "delta": {"content": "七天 [1]。"}}]}
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  text=f"data: {json.dumps(data)}\n\ndata: [DONE]\n\n")
+
+        model = llm.LLMClient()
+        model._client = OpenAI(api_key="offline-test", base_url="https://example.invalid",
+                               http_client=httpx.Client(transport=httpx.MockTransport(reply)))
+        self.addCleanup(model._client.close)
+        with patch("jarvis.orchestrator.get_llm", return_value=model):
+            events = await self.chat("/kb ask 报销期限是多久", "question", "desktop")
+        self.assertEqual(len(requests), 1)
+        self.assertNotIn("tools", requests[0])
+        self.assertIn("报销期限为七天", requests[0]["messages"][-1]["content"])
+        self.assertIn("七天 [1]。", events[-1][1]["text"])
+        self.assertIn("[1] guide.md", events[-1][1]["text"])
+        self.assertEqual(events[-1][1]["text"], "".join(d["text"] for k, d in events if k == "text"))
+        self.llm.chat_with_tools.assert_not_called()
+
+    async def test_knowledge_cache_is_display_only_and_clearable(self):
+        root = Path(config.SQLITE_PATH).parent
+        self.replace(config, "KNOWLEDGE_DIR", root)
+        path = root / "memo.md"
+        path.write_text("月球基地的代号为银杏。", encoding="utf-8")
+        with patch("jarvis.orchestrator.get_llm") as knowledge_llm:
+            response = await self.chat("查知识库 月球基地", "kb")
+            self.assertTrue(response[0][1]["text_only"])
+            self.assertIn("银杏", response[-1][1]["text"])
+            path.unlink()
+            replay = await self.chat("查知识库 月球基地", "kb")
+            self.assertTrue(replay[0][1]["cached"])
+            self.assertTrue(replay[0][1]["text_only"])
+            self.assertEqual(replay[-1], response[-1])
+            knowledge_llm.assert_not_called()
+        self.llm.chat_with_tools.assert_not_called()
+        self.assertEqual(len(self.db.get_recent_conversation("default")), 2)
+        self.assertEqual(server._states["default"].turns, 0)
+        for use_fts in (self.db._fts, False):
+            with patch.object(self.db, "_fts", use_fts):
+                self.assertEqual(self.db.get_conversation_context("default", "月球基地"), [])
+        await self.chat("月球基地", "normal")
+        self.assertEqual(self.llm.chat_with_tools.call_args.kwargs["messages"],
+                         [{"role": "user", "content": "月球基地"}])
+        await self.client.delete("/api/memory?conversation_id=default")
+        self.assertIsNone(self.db.get_completed_response("default", "kb"))
+
     async def test_replay_and_clear_only_the_requested_conversation(self):
         await self.chat("a", "1", "desktop")
         self.assertEqual((await self.chat("b", "1"))[-1], ("done", {"text": "answer-b"}))

@@ -59,6 +59,9 @@ class Config:
     DECAY_HALF_LIFE_DAYS: int = 90
     DECAY_MIN_WEIGHT: float = 0.1
 
+    # Local documents are opt-in. Never scan the project or home directory.
+    KNOWLEDGE_DIR = PROJECT_ROOT / "knowledge"
+
     # Orchestration
     AGENT_TIMEOUT_SECONDS: int = 5
     # Agent loop — 最大工具调用轮数, 超过则强制给出最终文本回答.
