@@ -23,6 +23,8 @@ def main():
             shutil.copytree(ROOT / name, work / name, ignore=shutil.ignore_patterns(
                 "__pycache__", ".env*", "*.db*", "*.log", "jarvis_config.json",
             ))
+        (work / "scripts").mkdir()
+        shutil.copy2(ROOT / "scripts/setup_local_speech.py", work / "scripts")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("JARVIS_", "DEEPSEEK_"))}
         env.pop("PYTHONPATH", None)
         env.update({

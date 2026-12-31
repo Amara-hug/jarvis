@@ -8,7 +8,7 @@ for (const file of ['jarvis/web/immersive.html', 'jarvis/web/pet.html', 'jarvis/
   process.stdout.write(`${file}: JavaScript syntax ok\n`);
 }
 
-for (const file of ['jarvis/web/speech-client.js', 'jarvis/web/chat-client.js', 'jarvis/web/proactive.js', 'jarvis/web/vision.js',
+for (const file of ['jarvis/web/speech-client.js', 'jarvis/web/chat-client.js', 'jarvis/web/proactive.js', 'jarvis/web/vision.js', 'jarvis/web/render-engine.js',
   'jarvis/mobile_web/mobile.js', 'jarvis/mobile_web/sw.js']) {
   new Function(fs.readFileSync(file, 'utf8'));
   process.stdout.write(`${file}: JavaScript syntax ok\n`);
