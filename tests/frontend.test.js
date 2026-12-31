@@ -625,3 +625,33 @@ test('mobile worker handles only public files and never replays API requests', a
   assert.equal(intercept('/api/query', 'POST'), undefined);
   assert.deepEqual(fetches, []);
 });
+
+test('plan editor submits only the edited steps, keeps chat draft and stays silent', async () => {
+  const {ctx, input, callbacks} = webVoice();
+  let opened = false;
+  const dialog = ctx.document.getElementById('planDialog');
+  dialog.showModal = () => { opened = true; };
+  dialog.close = () => { opened = false; };
+  const editor = ctx.document.getElementById('planSteps');
+  const requests = [];
+  const bubble = element();
+  ctx.addMessage = () => ({querySelector: () => bubble});
+  ctx.fetch = async (_, options) => {
+    requests.push(JSON.parse(options.body).message);
+    return stream('event: meta\ndata: {"text_only":true}\n\nevent: status\ndata: {"state":"planning"}\n\n' +
+      'event: status\ndata: {"state":"aggregating"}\n\nevent: done\ndata: {"text":"汇总完成"}\n\n');
+  };
+  input.value = '聊天草稿';
+  ctx.openPlan();
+  assert.equal(opened, true);
+  editor.value = '  ';
+  await ctx.runPlan();
+  assert.equal(requests.length, 0);
+  editor.value = '昨日总结\n明天的简报';
+  await ctx.runPlan();
+  assert.equal(opened, false);
+  assert.deepEqual(requests, ['/plan 昨日总结\n明天的简报']);
+  assert.equal(input.value, '聊天草稿');
+  assert.equal(bubble.textContent, '汇总完成');
+  assert.deepEqual(callbacks, []);
+});

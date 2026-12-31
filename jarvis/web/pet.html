@@ -578,6 +578,12 @@ function updatePetStatus(status, round) {
     return;
   }
   switch (status) {
+    case 'planning':
+      stateLabel.textContent = '本地任务执行中';
+      break;
+    case 'aggregating':
+      stateLabel.textContent = '正在汇总结果';
+      break;
     case 'thinking':
       stateLabel.textContent = 'PROCESSING';
       break;

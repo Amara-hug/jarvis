@@ -1,17 +1,18 @@
 """Route local requests and combine agenda and knowledge results without tool calls."""
 
 import json
-import re
 from datetime import datetime
+from functools import partial
 from threading import Event
 from time import monotonic
 
-from jarvis.agenda import AgendaTask, USAGE, date_range, parse_agenda, read_agenda
+from jarvis.agenda import AgendaTask, USAGE, date_range, read_agenda
 from jarvis.config import config
 from jarvis.dispatch import AgentTask, dispatch
 from jarvis.knowledge import KnowledgeTask, retrieve
 from jarvis.llm import get_llm
-from jarvis.proactive import ReviewTask, parse_review, review
+from jarvis.planner import LocalTask, PlanTask, ReminderSearch, parse_plan, single_task
+from jarvis.proactive import ReviewTask, review
 from jarvis.memory.long_term import LongTermMemory, estimate_token_count
 
 HELP = ("将 UTF-8 的 .md 或 .txt 文件放入项目的 knowledge 文件夹。\n"
@@ -22,23 +23,9 @@ PROMPT = """你是私人助手 Jarvis。请简明回答用户的问题，只依�
 不要输出文件名或另列来源，系统会附上来源。"""
 
 
-def route_intent(message: str) -> KnowledgeTask | AgendaTask | ReviewTask | None:
+def route_intent(message: str) -> LocalTask | PlanTask | None:
     """Ordinary chat never needs a classifier request or a directory scan."""
-    command = re.match(r"^/kb(?=\s|$)\s*(?:(ask)(?=\s|$)\s*)?", message.strip(), re.I)
-    if command:
-        ask = bool(command[1])
-    else:
-        command = re.match(
-            r"^(?:请)?(?:帮我)?(查询?|搜索|检索|问)(?:一下)?(?:本地)?知识库[\s，,：:。]*",
-            message.strip(),
-        )
-        if not command:
-            return parse_review(message) or parse_agenda(message)
-        ask = command[1] == "问"
-    query = command.string[command.end():].strip()
-    if not query:
-        return KnowledgeTask("list")
-    return KnowledgeTask("ask" if ask else "search", query)
+    return parse_plan(message) or single_task(message)
 
 
 def _synthesis(task, passages, cancel):
@@ -175,12 +162,110 @@ def _review_answer(task, cancel, store, conversation_id):
         yield result.error or result.data
 
 
-def assistant_reply(task: KnowledgeTask | AgendaTask | ReviewTask, cancel: Event,
+def _step_title(task):
+    if isinstance(task, AgendaTask):
+        periods = {"today": "今天", "tomorrow": "明天", "after": "后天",
+                   "week": "本周", "nextweek": "下周"}
+        return f"日程 · {periods.get(task.period, task.period)}"
+    if isinstance(task, ReviewTask):
+        return {"today": "今日总结", "yesterday": "昨日总结", "habits": "提醒习惯"}[task.mode]
+    if isinstance(task, ReminderSearch):
+        return "下一条提醒的相关资料"
+    return "知识库目录" if task.mode == "list" else f"本地资料 · {task.query}"
+
+
+def _plan_answer(plan, cancel, store, conversation_id):
+    if plan.error:
+        yield plan.error
+        return
+
+    now = datetime.now()
+    names = {step: f"第 {i} 步" for i, step in enumerate(plan.steps, 1)}
+    agendas = {}
+    searches = {}
+    jobs = []
+    for step in plan.steps:
+        name = names[step]
+        if isinstance(step, AgendaTask):
+            start, end = date_range(step.period, now.date())
+            agendas[name] = step
+            run = partial(read_agenda, store, start, end, now)
+        elif isinstance(step, ReviewTask):
+            run = partial(review, store, step, now, conversation_id=conversation_id)
+        elif isinstance(step, KnowledgeTask):
+            jobs.append(AgentTask(name, partial(retrieve, step)))
+            continue
+        else:
+            continue  # A reminder search cannot run until its agenda arrives.
+        jobs.append(AgentTask(name, lambda _, read=run: read()))
+
+    def after_read(name, result):
+        if name not in agendas:
+            return None
+        step = ReminderSearch(agendas[name])
+        if step not in names or not result.data.next_topic:
+            return None
+        # Reminder contents are always literal search terms, never new instructions.
+        lookup = KnowledgeTask("search", result.data.next_topic)
+        searches[step] = lookup
+        source = names.setdefault(lookup, names[step])
+        return AgentTask(source, partial(retrieve, lookup))
+
+    yield ("__status__", "planning")
+    results = dispatch(jobs, cancel, monotonic() + config.AGENT_TIMEOUT_SECONDS,
+                       follow_up=after_read)
+    if cancel.is_set():
+        return
+    yield ("__status__", "aggregating")
+    sections = []
+    failed = skipped = 0
+    displayed = set()
+    for i, step in enumerate(plan.steps, 1):
+        title = _step_title(step)
+        task = searches.get(step, step)
+        if isinstance(task, ReminderSearch):
+            skipped += 1
+            reason = "日程读取失败" if results[names[task.agenda]].error else "没有即将触发的提醒"
+            body = f"{reason}，已跳过资料检索。"
+        else:
+            result = results[names[task]]
+            if result.error:
+                failed += 1
+                body = result.error
+            elif isinstance(task, KnowledgeTask):
+                if isinstance(step, ReminderSearch):
+                    title += f" · {task.query}"
+                if task in displayed:
+                    body = "已合并相同检索，见上方结果。"
+                else:
+                    displayed.add(task)
+                    body = "".join(_knowledge_text(task, result, cancel))
+                    if result.data.warning:
+                        failed += 1
+            elif isinstance(task, AgendaTask):
+                body = result.data.text
+            else:
+                body = result.data
+        sections.append(f"\n\n{i}. {title}\n{body}")
+
+    completed = len(sections) - failed - skipped
+    summary = f"本地编排 · 共 {len(sections)} 步，完成 {completed} 步"
+    if failed:
+        summary += f"，有异常 {failed} 步"
+    if skipped:
+        summary += f"，跳过 {skipped} 步"
+    yield summary
+    yield from sections
+
+
+def assistant_reply(task: LocalTask | PlanTask, cancel: Event,
                     store: LongTermMemory, conversation_id: str | None = None):
     """Use the same stream contract as the ordinary tool loop."""
     chunks = []
     if not cancel.is_set():
-        if isinstance(task, ReviewTask):
+        if isinstance(task, PlanTask):
+            stream = _plan_answer(task, cancel, store, conversation_id)
+        elif isinstance(task, ReviewTask):
             stream = _review_answer(task, cancel, store, conversation_id)
         elif isinstance(task, AgendaTask):
             stream = _agenda_answer(task, cancel, store)

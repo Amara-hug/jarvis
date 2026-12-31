@@ -149,7 +149,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Jarvis", version="1.5.0", lifespan=lifespan)
+app = FastAPI(title="Jarvis", version="1.6.0", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):

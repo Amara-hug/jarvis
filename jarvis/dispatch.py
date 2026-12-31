@@ -1,6 +1,6 @@
 """Bounded parallel execution for local, read-only assistants."""
 
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from threading import Event
 from time import monotonic
@@ -22,36 +22,43 @@ class AgentResult(Generic[T]):
     error: str = ""
 
 
-def dispatch(tasks: list[AgentTask], cancel: Event, deadline: float) -> dict[str, AgentResult]:
-    """Preserve submission order and completed results even if another agent stalls."""
-    if cancel.is_set():
-        return {}
+def dispatch(tasks: list[AgentTask], cancel: Event, deadline: float, *,
+             follow_up: Callable[[str, AgentResult], AgentTask | None] | None = None
+             ) -> dict[str, AgentResult]:
+    """Start dependent reads as soon as their input arrives, under the same deadline."""
     stopped = Event()
     pending = {}
-    try:
+    results = {}
+
+    def submit(task):
+        if task.name in results or cancel.is_set():
+            return
+        # Reserve an ordered slot even if the deadline has already passed.
+        results[task.name] = AgentResult(error=f"{task.name}查询超时。")
         if monotonic() < deadline:
-            pending = {task.name: _workers.submit(task.run, stopped) for task in tasks}
-        unfinished = set(pending.values())
-        while unfinished and not cancel.is_set():
+            pending[_workers.submit(task.run, stopped)] = task.name
+
+    try:
+        for task in tasks:
+            submit(task)
+        while pending and not cancel.is_set():
             remaining = deadline - monotonic()
             if remaining <= 0:
                 break
-            _, unfinished = wait(unfinished, timeout=min(0.05, remaining))
-        if cancel.is_set():
-            return {}
-        results = {}
-        for task in tasks:
-            future = pending.get(task.name)
-            if future is None or future in unfinished:
-                results[task.name] = AgentResult(error=f"{task.name}查询超时。")
-                continue
-            try:
-                results[task.name] = AgentResult(data=future.result())
-            except Exception:
-                # Never return exception strings that may contain private paths or text.
-                results[task.name] = AgentResult(error=f"{task.name}暂时无法读取，请稍后重试。")
-        return results
+            done, _ = wait(pending, timeout=min(0.05, remaining), return_when=FIRST_COMPLETED)
+            for future in done:
+                name = pending.pop(future)
+                try:
+                    results[name] = AgentResult(data=future.result())
+                except Exception:
+                    # Never return exception strings that may contain private paths or text.
+                    results[name] = AgentResult(error=f"{name}暂时无法读取，请稍后重试。")
+                if follow_up and not cancel.is_set() and not results[name].error:
+                    child = follow_up(name, results[name])
+                    if child:
+                        submit(child)
+        return {} if cancel.is_set() else results
     finally:
         stopped.set()
-        for future in pending.values():
+        for future in pending:
             future.cancel()

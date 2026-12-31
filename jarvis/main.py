@@ -41,7 +41,7 @@ def print_banner():
     console.print(
         Panel.fit(
             "[bold cyan]J A R V I S[/bold cyan]\n"
-            "[dim]私人管家系统 v1.4[/dim]",
+            "[dim]私人管家系统 v1.6[/dim]",
             border_style="cyan",
             padding=(1, 3),
         )
@@ -61,6 +61,7 @@ def print_help():
   [cyan]/screen[/cyan]   确认后在本机识别屏幕，附问题时另行确认发送文字
   [cyan]/summary[/cyan]  查看今日提醒总结，也可输入 /summary 昨天
   [cyan]/habits[/cyan]   查看习惯建议和已确认的提醒
+  [cyan]/plan[/cyan]     编排本地任务，例如 /plan 昨日总结，明天的简报
   [cyan]/agenda[/cyan]   查看今天的本机提醒，可指定明天、本周或日期
   [cyan]/brief[/cyan]    整理日程和本地资料，例如 /brief 明天 项目评审
   [cyan]/kb[/cyan]       查看知识库，/kb 关键词 在本地查原文
@@ -204,7 +205,7 @@ def run_cli(stream: bool = True, debug: bool = False):
 
         # ── 对话处理 ──────────────────────────────────
         if not config.DEEPSEEK_API_KEY:
-            console.print("请配置 DEEPSEEK_API_KEY 后再聊天。仍可用 /kb、/agenda 和 /brief。")
+            console.print("请配置 DEEPSEEK_API_KEY 后再聊天。仍可用 /kb、/agenda、/brief 和 /plan。")
             continue
         revision = long_term.reserve_profile_revision()
         messages.append({"role": "user", "content": user_input})

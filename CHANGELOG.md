@@ -1,5 +1,26 @@
 # Jarvis 更新记录
 
+## v1.6 本地任务编排
+
+基于 [v1.5 手机随行助手](https://github.com/Amara-hug/jarvis/tree/codex/v1.5-mobile)，[查看本阶段差异](https://github.com/Amara-hug/jarvis/compare/codex/v1.5-mobile...codex/v1.6-task-planning)。
+
+### 新增功能
+
+- 一句话组合查询日程、简报、知识库原文、每日总结和习惯。网页版增加可编辑的「任务编排」窗口，执行后保留聊天草稿。
+- 同时执行独立查询。读取日程后可直接按下一条待提醒检索资料，合并相同查询，按提问顺序汇总，并显示资料出处和跳过原因。
+- 同一组查询共享 5 秒时限。部分超时或失败仍可查看其他结果。取消请求后停止追加查询。
+
+### 使用与限制
+
+试试 `/plan 昨日总结，明天的日程，按下一条提醒查资料`，或说“看看今天和明天的日程，再查知识库项目评审”。详见 [输入示例与限制](README.md#v16-本地任务编排)。
+
+每次最多 6 项请求。显式编排只读本地数据，遇到不支持的步骤会整组停止。自然语言按规则匹配，未匹配时可能进入普通聊天。手机端保持原有功能。桌面和网页保存本次会话记录，不自动朗读或用于普通聊天上下文。
+
+### 验证
+
+- `python scripts/check_isolated.py --vision --speech` 通过 101 项 Python 测试、51 项前端测试，以及本地 OCR、语音 WebSocket 和合成识别回环检查。
+- Chromium 使用隔离数据库和示例文档验证编辑、按提醒查资料、保留草稿、拒绝混合截图请求和静默显示结果。命令行流式及非流式模式均通过。尚未在 Windows 桌宠和真实麦克风上实测本版本。
+
 ## v1.5 手机随行助手
 
 基于 [v1.4 视觉助手](https://github.com/Amara-hug/jarvis/tree/codex/v1.4-vision)，[查看本阶段差异](https://github.com/Amara-hug/jarvis/compare/codex/v1.4-vision...codex/v1.5-mobile)。

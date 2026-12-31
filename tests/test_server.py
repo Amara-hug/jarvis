@@ -188,6 +188,36 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.llm.chat_with_tools.assert_not_called()
         self.assertEqual(self.db.list_reminders()[0]["message"], "私人安排")
 
+    async def test_plan_is_text_only_scoped_and_idempotent(self):
+        self.db.save_exchange("desktop", "prev", "仅桌面可见", "答复")
+        self.db.save_exchange("default", "prev", "其他会话的内容", "答复")
+        when = datetime.combine(date.today() + timedelta(days=1), time(9))
+        self.db.create_reminder("项目评审", when.timestamp())
+        root = Path(config.SQLITE_PATH).parent
+        self.replace(config, "KNOWLEDGE_DIR", root)
+        source = root / "guide.md"
+        source.write_text("项目评审请带上报价单。", encoding="utf-8")
+        message = "先看看明天的日程，再按下一条提醒查资料，最后总结今天"
+        with patch("jarvis.orchestrator.get_llm") as model:
+            response = await self.chat(message, "plan", "desktop")
+            self.assertTrue(response[0][1]["text_only"])
+            self.assertEqual([d["state"] for event, d in response if event == "status"],
+                             ["planning", "aggregating"])
+            text = response[-1][1]["text"]
+            self.assertIn("报价单", text)
+            self.assertIn("仅桌面可见", text)
+            self.assertNotIn("其他会话", text)
+            source.write_text("内容已更新", encoding="utf-8")
+            replay = await self.chat(message, "plan", "desktop")
+            self.assertTrue(replay[0][1]["cached"])
+            self.assertEqual(response[-1], replay[-1])
+            self.assertNotIn("报价单", str(self.db.get_conversation_context("desktop", "报价单")))
+            refused = await self.chat("/plan /agenda | /screen", "invalid")
+            self.assertIn("整组未执行", refused[-1][1]["text"])
+            self.assertEqual(len(self.db.list_reminders()), 1)
+            model.assert_not_called()
+            self.llm.chat_with_tools.assert_not_called()
+
     async def test_local_agenda_is_read_only_and_excludes_cancelled_and_next_day(self):
         day = datetime.combine(date.today(), time.min)
         self.db.create_reminder("已送达", day.timestamp())
