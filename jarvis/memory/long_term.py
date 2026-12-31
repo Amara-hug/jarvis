@@ -10,6 +10,7 @@ import threading
 from datetime import datetime, timezone
 
 from jarvis.config import config
+from jarvis.reminders import next_occurrence, occurrences
 
 
 def estimate_token_count(text: str) -> int:
@@ -23,7 +24,7 @@ def estimate_token_count(text: str) -> int:
     return cjk + ascii_cost
 
 
-def _semantic_terms(text: str) -> set[str]:
+def semantic_terms(text: str) -> set[str]:
     normalized = (text or "").lower()
     terms = set(re.findall(r"[a-z0-9_]{2,}", normalized))
     for block in re.findall(r"[\u3400-\u9fff]+", normalized):
@@ -37,7 +38,7 @@ def _semantic_terms(text: str) -> set[str]:
 def _index_terms(text: str) -> str:
     # Feed the same Chinese bigrams and English words to FTS and the ranker.
     # Include individual characters so one-character searches still work.
-    return " ".join(sorted(_semantic_terms(text) | set(re.findall(r"[\u3400-\u9fff]", text))))
+    return " ".join(sorted(semantic_terms(text) | set(re.findall(r"[\u3400-\u9fff]", text))))
 
 
 class LongTermMemory:
@@ -112,6 +113,21 @@ class LongTermMemory:
                 created_at TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS proactive_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                daily_enabled INTEGER NOT NULL DEFAULT 0,
+                summary_time TEXT NOT NULL DEFAULT '20:30',
+                habits_enabled INTEGER NOT NULL DEFAULT 0,
+                scanned_at REAL
+            );
+            INSERT OR IGNORE INTO proactive_settings(id) VALUES (1);
+
+            CREATE TABLE IF NOT EXISTS proactive_deliveries (
+                day TEXT NOT NULL,
+                event_key TEXT NOT NULL,
+                PRIMARY KEY(day, event_key)
+            );
+
             CREATE TABLE IF NOT EXISTS conversation_turns (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 conversation_id TEXT NOT NULL,
@@ -119,6 +135,7 @@ class LongTermMemory:
                 content TEXT NOT NULL,
                 request_id TEXT,
                 created_at TEXT NOT NULL,
+                include_in_context INTEGER NOT NULL DEFAULT 1,
                 UNIQUE(conversation_id, request_id, role)
             );
 
@@ -128,7 +145,8 @@ class LongTermMemory:
                 fire_at REAL NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL,
-                fired_at TEXT
+                fired_at TEXT,
+                repeat TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS tool_executions (
@@ -147,6 +165,14 @@ class LongTermMemory:
             CREATE INDEX IF NOT EXISTS idx_reminders_due
                 ON reminders(status, fire_at);
         """)
+        # Existing chats remain usable. New knowledge results are display-only.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(conversation_turns)")}
+        if "include_in_context" not in columns:
+            conn.execute("""ALTER TABLE conversation_turns
+                            ADD COLUMN include_in_context INTEGER NOT NULL DEFAULT 1""")
+        # Earlier versions ignore this column, so switching back stays possible.
+        if "repeat" not in {row["name"] for row in conn.execute("PRAGMA table_info(reminders)")}:
+            conn.execute("ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT ''")
         conn.commit()
         self._fts = bool(conn.execute(
             "SELECT sqlite_compileoption_used('ENABLE_FTS5')"
@@ -165,7 +191,7 @@ class LongTermMemory:
             conn.execute("""
                 INSERT INTO conversation_search(rowid, terms)
                 SELECT id, index_terms(content) FROM conversation_turns
-                WHERE id > (SELECT coalesce(max(rowid), 0) FROM conversation_search)
+                WHERE include_in_context = 1 AND id > (SELECT coalesce(max(rowid), 0) FROM conversation_search)
             """)
 
     # ── Profile CRUD ──────────────────────────────────────────
@@ -305,7 +331,7 @@ class LongTermMemory:
     # ── Persistent Conversation History ─────────────────────
 
     def save_exchange(self, conversation_id: str, request_id: str,
-                      user_message: str, assistant_message: str):
+                      user_message: str, assistant_message: str, *, include_in_context: bool = True):
         """Atomically persist a completed exchange without retry duplicates."""
         now = datetime.now(timezone.utc).isoformat()
         conn = self._get_conn()
@@ -313,11 +339,11 @@ class LongTermMemory:
             for role, content in (("user", user_message), ("assistant", assistant_message)):
                 cursor = conn.execute(
                     """INSERT OR IGNORE INTO conversation_turns
-                       (conversation_id, role, content, request_id, created_at)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (conversation_id, role, content, request_id, now),
+                       (conversation_id, role, content, request_id, created_at, include_in_context)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (conversation_id, role, content, request_id, now, include_in_context),
                 )
-                if self._fts and cursor.rowcount:
+                if include_in_context and self._fts and cursor.rowcount:
                     conn.execute(
                         "INSERT INTO conversation_search(rowid, terms) VALUES (?, ?)",
                         (cursor.lastrowid, _index_terms(content)),
@@ -325,21 +351,25 @@ class LongTermMemory:
 
     def get_completed_response(self, conversation_id: str,
                                request_id: str) -> str | None:
+        row = self.get_completed_turn(conversation_id, request_id)
+        return row["content"] if row else None
+
+    def get_completed_turn(self, conversation_id: str, request_id: str) -> dict | None:
         row = self._execute(
-            """SELECT content FROM conversation_turns
+            """SELECT content, include_in_context FROM conversation_turns
                WHERE conversation_id = ? AND request_id = ? AND role = 'assistant'
                ORDER BY id DESC LIMIT 1""",
             (conversation_id, request_id),
         ).fetchone()
-        return str(row["content"]) if row else None
+        return dict(row) if row else None
 
     def get_recent_conversation(self, conversation_id: str,
-                                limit: int = 40) -> list[dict]:
+                                limit: int = 40, *, for_context: bool = False) -> list[dict]:
         rows = self._execute(
             """SELECT id, role, content, request_id, created_at
-               FROM conversation_turns WHERE conversation_id = ?
+               FROM conversation_turns WHERE conversation_id = ? AND (? = 0 OR include_in_context = 1)
                ORDER BY id DESC LIMIT ?""",
-            (conversation_id, max(1, limit)),
+            (conversation_id, int(for_context), max(1, limit)),
         ).fetchall()
         return [dict(row) for row in reversed(rows)]
 
@@ -347,7 +377,7 @@ class LongTermMemory:
                             limit: int = 5,
                             exclude_ids: set[int] | None = None) -> list[dict]:
         """Hybrid lexical/recency retrieval that works for Chinese without models."""
-        query_terms = _semantic_terms(query)
+        query_terms = semantic_terms(query)
         if not query_terms or limit <= 0:
             return []
         normalized_query = query.lower().strip()
@@ -359,7 +389,7 @@ class LongTermMemory:
                 """SELECT t.id, t.role, t.content, t.request_id, t.created_at
                    FROM conversation_search
                    JOIN conversation_turns AS t ON t.id = conversation_search.rowid
-                   WHERE conversation_search MATCH ? AND t.conversation_id = ?
+                   WHERE conversation_search MATCH ? AND t.conversation_id = ? AND t.include_in_context = 1
                    ORDER BY conversation_search.rowid DESC LIMIT 500""",
                 (match, conversation_id),
             ).fetchall()
@@ -369,7 +399,7 @@ class LongTermMemory:
             rows = self._execute(
                 f"""SELECT id, role, content, request_id, created_at
                     FROM conversation_turns
-                    WHERE conversation_id = ? AND ({where})
+                    WHERE conversation_id = ? AND include_in_context = 1 AND ({where})
                     ORDER BY id DESC LIMIT 500""",
                 (conversation_id, *terms),
             ).fetchall()
@@ -379,7 +409,7 @@ class LongTermMemory:
             item = dict(row)
             if item["id"] in excluded:
                 continue
-            terms = _semantic_terms(item["content"])
+            terms = semantic_terms(item["content"])
             overlap = len(query_terms & terms)
             if not overlap and normalized_query not in item["content"].lower():
                 continue
@@ -394,7 +424,7 @@ class LongTermMemory:
                                  recent_limit: int = 24,
                                  semantic_limit: int = 6,
                                  token_budget: int | None = None) -> list[dict]:
-        recent = self.get_recent_conversation(conversation_id, recent_limit)
+        recent = self.get_recent_conversation(conversation_id, recent_limit, for_context=True)
         recent_ids = {item["id"] for item in recent}
         relevant = self.search_conversation(
             conversation_id, query, semantic_limit, recent_ids
@@ -428,6 +458,7 @@ class LongTermMemory:
         return list(reversed(selected))
 
     def clear_conversation(self, conversation_id: str | None = None):
+        """Remove the messages together with the topic and mood notes derived from them."""
         where = " WHERE conversation_id = ?" if conversation_id else ""
         params = (conversation_id,) if conversation_id else ()
         conn = self._get_conn()
@@ -438,18 +469,23 @@ class LongTermMemory:
                     f"(SELECT id FROM conversation_turns{where})", params,
                 )
             conn.execute(f"DELETE FROM conversation_turns{where}", params)
+            conn.execute(f"DELETE FROM memory_snapshots{where}", params)
 
     # ── Persistent Reminders ─────────────────────────────────
 
-    def create_reminder(self, message: str, fire_at: float) -> str:
+    def create_reminder(self, message: str, fire_at: float, repeat: str = "") -> str:
+        conn = self._get_conn()
+        with conn:
+            return self._insert_reminder(conn, message, fire_at, repeat)
+
+    @staticmethod
+    def _insert_reminder(conn, message, fire_at, repeat) -> str:
         reminder_id = str(uuid.uuid4())
-        now = datetime.now(timezone.utc).isoformat()
-        self._execute(
-            """INSERT INTO reminders (id, message, fire_at, status, created_at)
-               VALUES (?, ?, ?, 'pending', ?)""",
-            (reminder_id, message, float(fire_at), now),
+        conn.execute(
+            """INSERT INTO reminders (id, message, fire_at, status, created_at, repeat)
+               VALUES (?, ?, ?, 'pending', ?, ?)""",
+            (reminder_id, message, float(fire_at), datetime.now(timezone.utc).isoformat(), repeat),
         )
-        self._commit()
         return reminder_id
 
     def get_due_reminders(self, now_timestamp: float) -> list[dict]:
@@ -459,7 +495,7 @@ class LongTermMemory:
             # in a write transaction before another reader can claim them.
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                """SELECT id, message, fire_at, created_at FROM reminders
+                """SELECT id, message, fire_at, created_at, repeat FROM reminders
                    WHERE status = 'pending' AND fire_at <= ? ORDER BY fire_at""",
                 (float(now_timestamp),),
             ).fetchall()
@@ -469,15 +505,61 @@ class LongTermMemory:
                     "UPDATE reminders SET status = 'fired', fired_at = ? WHERE id = ?",
                     [(fired_at, row["id"]) for row in rows],
                 )
+                # Keep the fired row as history and queue the next one with it,
+                # so a crash can neither lose the series nor announce it twice.
+                for row in rows:
+                    following = next_occurrence(row["fire_at"], row["repeat"], float(now_timestamp))
+                    if following is not None:
+                        self._insert_reminder(conn, row["message"], following, row["repeat"])
         return [dict(row) for row in rows]
 
     def list_reminders(self, status: str = "pending") -> list[dict]:
         rows = self._execute(
-            """SELECT id, message, fire_at, status, created_at, fired_at
+            """SELECT id, message, fire_at, status, created_at, fired_at, repeat
                FROM reminders WHERE status = ? ORDER BY fire_at""",
             (status,),
         ).fetchall()
         return [dict(row) for row in rows]
+
+    def recent_reminders(self, since: float, limit: int = 10) -> list[dict]:
+        rows = self._execute(
+            """SELECT id, message, fire_at, repeat FROM reminders
+               WHERE status = 'fired' AND fire_at >= ? ORDER BY fire_at DESC LIMIT ?""",
+            (since, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def reminders_between(self, start: float, end: float, now: float, limit: int) -> list[dict]:
+        """Read a calendar window without claiming or rescheduling notifications."""
+        rows = [dict(row) for row in self._execute(
+            """SELECT message, fire_at, status, repeat, count(*) OVER () AS total
+               FROM reminders
+               WHERE status IN ('pending', 'fired') AND fire_at >= ? AND fire_at < ?
+               ORDER BY status = 'pending' DESC, fire_at > ? DESC, fire_at, id LIMIT ?""",
+            (start, end, now, limit),
+        )]
+        later = self.repeats_between(start, end)
+        if not later:
+            return rows
+        total = (rows[0]["total"] if rows else 0) + len(later)
+        rows = sorted(rows + later, key=lambda row: (
+            row["status"] != "pending", row["fire_at"] <= now, row["fire_at"]))
+        return [{**row, "total": total} for row in rows[:limit]]
+
+    def repeats_between(self, start: float, end: float) -> list[dict]:
+        """Only the next occurrence is stored. Work out the ones after it for the calendar."""
+        rows = self._execute(
+            "SELECT message, fire_at, repeat FROM reminders "
+            "WHERE status = 'pending' AND repeat != '' AND fire_at < ?", (end,),
+        ).fetchall()
+        return [{"message": row["message"], "fire_at": when, "status": "pending", "repeat": row["repeat"]}
+                for row in rows for when in occurrences(row["fire_at"], row["repeat"], start, end)]
+
+    def match_reminders(self, words: str) -> list[dict]:
+        """Find pending reminders by their text. Used to cancel without listing them all."""
+        wanted = "".join(words.split()).casefold()
+        return [row for row in self.list_reminders()
+                if wanted and wanted in "".join(row["message"].split()).casefold()]
 
     def cancel_reminder(self, reminder_id: str) -> bool:
         cursor = self._execute(
@@ -526,8 +608,12 @@ class LongTermMemory:
             evidence = json.loads(existing["evidence"])
             if evidence_id not in evidence:
                 evidence.append(evidence_id)
+            else:
+                return dict(existing)
             new_conf = min(existing["confidence"] + confidence_delta, 1.0)
-            new_status = "proposed" if new_conf > 0.6 else existing["status"]
+            new_status = existing["status"]
+            if new_status == "observing" and new_conf > 0.6:
+                new_status = "proposed"
             self._execute(
                 """UPDATE habit_patterns SET confidence = ?, evidence = ?,
                    status = ? WHERE id = ?""",

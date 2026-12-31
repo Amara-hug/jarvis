@@ -7,22 +7,40 @@ Run this script with the same Python interpreter used to start Jarvis. Pass
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MODEL_ROOT = PROJECT_ROOT / "models" / "speech"
 DOWNLOAD_ROOT = MODEL_ROOT / ".downloads"
 
+
+def _mirror_url(url: str) -> str:
+    mirror = os.environ.get("JARVIS_GITHUB_MIRROR", "").strip().rstrip("/")
+    if mirror and url.startswith("https://github.com/"):
+        if not mirror.startswith("https://"):
+            raise ValueError("JARVIS_GITHUB_MIRROR must be an HTTPS URL")
+        return mirror + "/" + url
+    return url
+
+
+# Pin the exact release assets. Verify cached archives as well as fresh downloads.
 MODELS = (
     {
         "name": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20",
+        "size": 32885699,
+        "sha256": "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6",
         "url": (
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
             "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2"
@@ -36,6 +54,8 @@ MODELS = (
     },
     {
         "name": "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01",
+        "size": 21264113,
+        "sha256": "b3b309f7ce4a737195fcc6963ea19b0653a7d3401580af5ae0d3e284cbb71f0b",
         "url": (
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
             "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2"
@@ -44,6 +64,8 @@ MODELS = (
     },
     {
         "name": "vits-melo-tts-zh_en",
+        "size": 167218472,
+        "sha256": "826530766943389dad1512371db97997f51676922039268178105d79b5db8217",
         "url": (
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
             "vits-melo-tts-zh_en.tar.bz2"
@@ -61,29 +83,89 @@ VAD_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
     "silero_vad.onnx"
 )
+VAD_SIZE = 643854
+VAD_SHA256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
 
 
-def _download(url: str, destination: Path) -> None:
+def _verified(path: Path, size: int, sha256: str) -> bool:
+    if not path.is_file() or path.stat().st_size != size:
+        return False
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest() == sha256
+
+
+def _transfer(url: str, partial: Path, size: int) -> None:
+    offset = partial.stat().st_size if partial.exists() else 0
+    headers = {"User-Agent": "Jarvis-setup/1.2", "Accept-Encoding": "identity"}
+    if offset:
+        headers["Range"] = f"bytes={offset}-"
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=300) as response:
+        if response.status == 200:
+            # The server may ignore Range and send a complete file.
+            offset = 0
+        elif response.status == 206:
+            expected = f"bytes {offset}-{size - 1}/{size}"
+            if response.headers.get("Content-Range") != expected:
+                raise ValueError("Unexpected Content-Range")
+        else:
+            raise ValueError(f"Unexpected HTTP status {response.status}")
+
+        length = response.headers.get("Content-Length")
+        if length is not None and int(length) != size - offset:
+            raise ValueError("Unexpected Content-Length")
+
+        print(f"Downloading {partial.stem} from byte {offset} ...")
+        with partial.open("ab" if offset else "wb") as out:
+            for chunk in iter(lambda: response.read(1024 * 1024), b""):
+                offset += len(chunk)
+                if offset > size:
+                    raise ValueError("Download exceeds expected size")
+                out.write(chunk)
+                print(f"  {offset * 100 // size:3d}%", end="\r", flush=True)
+    if offset < size:
+        raise EOFError(f"Incomplete download ({offset}/{size} bytes)")
+
+
+def _download(url: str, destination: Path, size: int, sha256: str, max_retries: int = 3) -> None:
+    if _verified(destination, size, sha256):
+        return
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_suffix(destination.suffix + ".part")
-    if partial.exists():
+    # A previous run may have finished writing but failed to rename on Windows.
+    if partial.exists() and partial.stat().st_size >= size:
+        if _verified(partial, size, sha256):
+            partial.replace(destination)
+            return
         partial.unlink()
 
-    print(f"Downloading {destination.name} ...")
-    request = urllib.request.Request(url, headers={"User-Agent": "Jarvis-setup/1.0"})
-    with urllib.request.urlopen(request, timeout=45) as response, partial.open("wb") as out:
-        total = int(response.headers.get("Content-Length") or 0)
-        copied = 0
-        while True:
-            chunk = response.read(1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
-            copied += len(chunk)
-            if total:
-                print(f"  {copied * 100 // total:3d}%", end="\r", flush=True)
-    print(" " * 12, end="\r")
-    partial.replace(destination)
+    url = _mirror_url(url)
+    for attempt in range(max_retries + 1):
+        try:
+            _transfer(url, partial, size)
+            if not _verified(partial, size, sha256):
+                raise ValueError(f"SHA-256 mismatch for {destination.name}")
+        except (OSError, HTTPException, EOFError, ValueError) as exc:
+            # Keep a short read for resumption. A refused range, bad header or
+            # digest mismatch must start fresh to avoid appending to bad data.
+            if isinstance(exc, HTTPError):
+                exc.close()
+                if exc.code not in (408, 416, 429) and exc.code < 500:
+                    raise
+            if isinstance(exc, ValueError) or (isinstance(exc, HTTPError) and exc.code == 416):
+                partial.unlink(missing_ok=True)
+            if attempt >= max_retries:
+                raise
+            delay = 2 * (attempt + 1)
+            print(f"\nRetry {attempt + 1}/{max_retries} in {delay}s: {exc}")
+            time.sleep(delay)
+        else:
+            # Close both the writer and the hash reader before replacing.
+            partial.replace(destination)
+            return
 
 
 def _safe_extract(archive: Path, output_dir: Path) -> None:
@@ -93,8 +175,8 @@ def _safe_extract(archive: Path, output_dir: Path) -> None:
             target = (output_dir / member.name).resolve()
             if target != root and root not in target.parents:
                 raise RuntimeError(f"Unsafe archive member: {member.name}")
-            if member.issym() or member.islnk():
-                raise RuntimeError(f"Archive links are not allowed: {member.name}")
+            if not (member.isfile() or member.isdir()):
+                raise RuntimeError(f"Unsupported archive member: {member.name}")
         try:
             bundle.extractall(output_dir, filter="fully_trusted")
         except TypeError:  # Python versions before tarfile extraction filters
@@ -125,8 +207,7 @@ def install_model(spec: dict) -> None:
         )
 
     archive = DOWNLOAD_ROOT / f"{spec['name']}.tar.bz2"
-    if not archive.is_file() or archive.stat().st_size == 0:
-        _download(spec["url"], archive)
+    _download(spec["url"], archive, spec["size"], spec["sha256"])
 
     with tempfile.TemporaryDirectory(prefix="extract-", dir=MODEL_ROOT) as temp:
         temp_dir = Path(temp)
@@ -147,12 +228,12 @@ def install_model(spec: dict) -> None:
 
 def install_vad() -> None:
     destination = MODEL_ROOT / "silero_vad.onnx"
-    if destination.is_file() and destination.stat().st_size > 0:
+    if destination.exists():
+        if not _verified(destination, VAD_SIZE, VAD_SHA256):
+            raise RuntimeError(f"Unexpected VAD model. Move it aside and retry: {destination}")
         print("Ready: silero_vad.onnx")
         return
-    _download(VAD_URL, destination)
-    if destination.stat().st_size < 1024:
-        raise RuntimeError(f"Downloaded VAD model is unexpectedly small: {destination}")
+    _download(VAD_URL, destination, VAD_SIZE, VAD_SHA256)
     print(f"Installed: {destination}")
 
 

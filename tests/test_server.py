@@ -1,11 +1,13 @@
 """Offline tests. No listening server, model calls, GUI or OS integration."""
 import asyncio
 import json
+import re
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from datetime import date, datetime, time, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -89,7 +91,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.replace(server, name, executor)
             self.addCleanup(executor.shutdown)
         self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=server.app), base_url="http://test"
+            transport=httpx.ASGITransport(app=server.app), base_url="http://127.0.0.1:8800"
         )
         self.addAsyncCleanup(self.client.aclose)
 
@@ -99,6 +101,222 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(result.status_code, 200)
         return events(result.text)
+
+    async def test_screen_approval_does_not_persist_ocr(self):
+        stream = (await server.chat(server.ChatRequest(
+            message="/screen", request_id="screen"
+        ), AsyncMock())).body_iterator
+        body = []
+        with patch("jarvis.vision.capture", return_value={"text": "secret", "width": 8, "height": 8}):
+            async for event in stream:
+                body.append(event)
+                kind, data = events(event)[0]
+                if kind == "approval":
+                    await self.client.post("/api/approvals/" + data["approval_id"], json={"approved": True})
+        self.assertIn("secret", events(body[-1])[0][1]["text"])
+        self.assertTrue(events(body[0])[0][1]["text_only"])
+        self.assertEqual(self.db.get_recent_conversation("default"), [])
+        self.llm.chat_with_tools.assert_not_called()
+        persona.extract_memories.assert_not_called()
+
+    async def test_vision_body_limits_and_explicit_consent(self):
+        headers = {"X-Jarvis-Vision": "1"}
+        resp = await self.client.post("/api/vision/inspect", content=b"fake")
+        self.assertEqual(resp.status_code, 403)
+        with patch("jarvis.vision.MAX_BYTES", 3):
+            resp = await self.client.post("/api/vision/inspect", content=b"fake", headers=headers)
+            self.assertEqual(resp.status_code, 413)
+        with patch("jarvis.vision.ask", return_value="已回答") as ask:
+            body = {"question": "问题", "text": "资料"}
+            resp = await self.client.post("/api/vision/ask", json=body, headers=headers)
+            self.assertEqual(resp.status_code, 403)
+            ask.assert_not_called()
+            body["confirmed"] = True
+            stale = {"confirmed": True, "image": "pixels", "question": "问题", "host": "old.invalid"}
+            resp = await self.client.post("/api/vision/ask", json=stale, headers=headers)
+            self.assertEqual(resp.status_code, 400)
+            ask.assert_not_called()
+            resp = await self.client.post("/api/vision/ask", json=body, headers=headers)
+            self.assertEqual(resp.json(), {"answer": "已回答"})
+            self.assertEqual(resp.headers["cache-control"], "no-store")
+            ask.assert_called_once_with("问题", text="资料", image="")
+        self.assertEqual(self.db.get_recent_conversation("default"), [])
+
+    async def test_proactive_settings_and_decisions(self):
+        initial = (await self.client.get("/api/proactive")).json()
+        self.assertFalse(initial["habits_enabled"])
+        self.assertEqual((await self.client.post("/api/proactive/check")).json()["notices"], [])
+        for invalid in ("22:00", "07:59", "09:65", "invalid"):
+            response = await self.client.patch("/api/proactive", json={"summary_time": invalid})
+            self.assertEqual(response.status_code, 422)
+        for offset in (1, 2, 3):
+            when = datetime.combine(date.today() - timedelta(days=offset), time(10, 3))
+            self.db.create_reminder("喝水", when.timestamp())
+        self.db.get_due_reminders(datetime.now().timestamp())
+        response = await self.client.patch("/api/proactive", json={"habits_enabled": True})
+        rule, = response.json()["rules"]
+        url = "/api/proactive/habits/" + rule["id"]
+        self.assertEqual((await self.client.post(url, json={"status": "execute"})).status_code, 422)
+        response = await self.client.post(url, json={"status": "confirmed"})
+        self.assertEqual(response.json()["rules"][0]["status"], "confirmed")
+        self.assertEqual((await self.client.post(url + "x", json={"status": "dismissed"})).status_code, 404)
+        await self.client.patch("/api/proactive", json={"daily_enabled": True})
+        current = (await self.client.get("/api/proactive")).json()
+        self.assertTrue(current["habits_enabled"])
+        self.assertTrue(current["daily_enabled"])
+
+    async def test_summary_only_recaps_current_conversation_and_public_turns(self):
+        self.db.save_exchange("desktop", "1", "桌宠中的提问", "桌宠答复")
+        self.db.save_exchange("default", "2", "/brief 机密", "机密", include_in_context=False)
+        self.db.save_exchange("default", "3", "今天怎么学法语", "答复")
+        response = await self.chat("/summary", "recap")
+        text = response[-1][1]["text"]
+        self.assertIn("今天怎么学法语", text)
+        self.assertIn("1 轮普通对话", text)
+        self.assertNotIn("桌宠", text)
+        self.assertNotIn("机密", text)
+        self.assertNotIn("答复", text)
+        self.llm.chat_with_tools.assert_not_called()
+
+    async def test_local_reviews_do_not_reach_tools_or_chat_context(self):
+        self.db.create_reminder("私人安排", datetime.now().timestamp())
+        response = await self.chat("帮我总结一下今天", "day")
+        self.assertTrue(response[0][1]["text_only"])
+        self.assertIn("私人安排", response[-1][1]["text"])
+        result = await self.chat("/habits", "habits")
+        self.assertIn("已关闭", result[-1][1]["text"])
+        self.assertEqual(self.db.get_conversation_context("default", "私人安排"), [])
+        self.llm.chat_with_tools.assert_not_called()
+        self.assertEqual(self.db.list_reminders()[0]["message"], "私人安排")
+
+    async def test_plan_is_text_only_scoped_and_idempotent(self):
+        self.db.save_exchange("desktop", "prev", "仅桌面可见", "答复")
+        self.db.save_exchange("default", "prev", "其他会话的内容", "答复")
+        when = datetime.combine(date.today() + timedelta(days=1), time(9))
+        self.db.create_reminder("项目评审", when.timestamp())
+        root = Path(config.SQLITE_PATH).parent
+        self.replace(config, "KNOWLEDGE_DIR", root)
+        source = root / "guide.md"
+        source.write_text("项目评审请带上报价单。", encoding="utf-8")
+        message = "先看看明天的日程，再按下一条提醒查资料，最后总结今天"
+        with patch("jarvis.orchestrator.get_llm") as model:
+            response = await self.chat(message, "plan", "desktop")
+            self.assertTrue(response[0][1]["text_only"])
+            self.assertEqual([d["state"] for event, d in response if event == "status"],
+                             ["planning", "aggregating"])
+            text = response[-1][1]["text"]
+            self.assertIn("报价单", text)
+            self.assertIn("仅桌面可见", text)
+            self.assertNotIn("其他会话", text)
+            source.write_text("内容已更新", encoding="utf-8")
+            replay = await self.chat(message, "plan", "desktop")
+            self.assertTrue(replay[0][1]["cached"])
+            self.assertEqual(response[-1], replay[-1])
+            self.assertNotIn("报价单", str(self.db.get_conversation_context("desktop", "报价单")))
+            refused = await self.chat("/plan /agenda | /screen", "invalid")
+            self.assertIn("整组未执行", refused[-1][1]["text"])
+            self.assertEqual(len(self.db.list_reminders()), 1)
+            model.assert_not_called()
+            self.llm.chat_with_tools.assert_not_called()
+
+    async def test_local_agenda_is_read_only_and_excludes_cancelled_and_next_day(self):
+        day = datetime.combine(date.today(), time.min)
+        self.db.create_reminder("已送达", day.timestamp())
+        self.db.get_due_reminders(day.timestamp())
+        self.db.create_reminder("项目评审", (day + timedelta(hours=10)).timestamp())
+        self.db.create_reminder("下一天", (day + timedelta(days=1)).timestamp())
+        self.db.cancel_reminder(self.db.create_reminder("已取消", day.timestamp()))
+        pending = self.db.list_reminders()
+        with patch("jarvis.orchestrator.retrieve") as lookup:
+            response = await self.chat("今天有什么安排？", "today")
+            lookup.assert_not_called()
+        self.assertTrue(response[0][1]["text_only"])
+        text = response[-1][1]["text"]
+        self.assertIn("10:00  项目评审", text)
+        self.assertIn("00:00  已送达（已触发）", text)
+        self.assertNotIn("下一天", text)
+        self.assertNotIn("已取消", text)
+        self.assertEqual(pending, self.db.list_reminders())
+        self.llm.chat_with_tools.assert_not_called()
+        self.assertEqual(self.db.get_conversation_context("default", "项目评审"), [])
+
+    async def test_brief_scopes_reminders_and_aggregates_local_sources(self):
+        day = datetime.combine(date.today() + timedelta(days=1), time.min)
+        root = Path(config.SQLITE_PATH).parent
+        self.replace(config, "KNOWLEDGE_DIR", root)
+        (root / "launch.md").write_text("评审材料准备预算表。", encoding="utf-8")
+        for n in range(21):
+            self.db.create_reminder(f"评审材料{n}", (day + timedelta(minutes=n)).timestamp())
+        with patch("jarvis.orchestrator.get_llm") as llm_client:
+            response = await self.chat("/brief 明天", "brief", "desktop")
+            llm_client.assert_not_called()
+        text = response[-1][1]["text"]
+        self.assertIn("共 21 条", text)
+        self.assertIn("本地资料 · 评审材料0", text)
+        self.assertIn("预算表", text)
+        self.assertIn("launch.md · 第 1 行", text)
+        self.assertNotIn("评审材料20", text)
+        self.assertEqual(len(self.db.list_reminders()), 21)
+        replay = await self.chat("/brief 明天", "brief", "desktop")
+        self.assertTrue(replay[0][1]["cached"])
+        self.assertTrue(replay[0][1]["text_only"])
+        self.assertEqual(response[-1], replay[-1])
+        self.llm.chat_with_tools.assert_not_called()
+
+    async def test_knowledge_ask_through_openai_stream_and_chat_api(self):
+        from openai import OpenAI
+        root = Path(config.SQLITE_PATH).parent
+        self.replace(config, "KNOWLEDGE_DIR", root)
+        self.replace(config, "DEEPSEEK_API_KEY", "offline-test")
+        (root / "guide.md").write_text("报销期限为七天。", encoding="utf-8")
+        requests = []
+
+        def reply(request):
+            requests.append(json.loads(request.content))
+            data = {"choices": [{"index": 0, "delta": {"content": "七天 [1]。"}}]}
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  text=f"data: {json.dumps(data)}\n\ndata: [DONE]\n\n")
+
+        model = llm.LLMClient()
+        model._client = OpenAI(api_key="offline-test", base_url="https://example.invalid",
+                               http_client=httpx.Client(transport=httpx.MockTransport(reply)))
+        self.addCleanup(model._client.close)
+        with patch("jarvis.orchestrator.get_llm", return_value=model):
+            events = await self.chat("/kb ask 报销期限是多久", "question", "desktop")
+        self.assertEqual(len(requests), 1)
+        self.assertNotIn("tools", requests[0])
+        self.assertIn("报销期限为七天", requests[0]["messages"][-1]["content"])
+        self.assertIn("七天 [1]。", events[-1][1]["text"])
+        self.assertIn("[1] guide.md", events[-1][1]["text"])
+        self.assertEqual(events[-1][1]["text"], "".join(d["text"] for k, d in events if k == "text"))
+        self.llm.chat_with_tools.assert_not_called()
+
+    async def test_knowledge_cache_is_display_only_and_clearable(self):
+        root = Path(config.SQLITE_PATH).parent
+        self.replace(config, "KNOWLEDGE_DIR", root)
+        path = root / "memo.md"
+        path.write_text("月球基地的代号为银杏。", encoding="utf-8")
+        with patch("jarvis.orchestrator.get_llm") as knowledge_llm:
+            response = await self.chat("查知识库 月球基地", "kb")
+            self.assertTrue(response[0][1]["text_only"])
+            self.assertIn("银杏", response[-1][1]["text"])
+            path.unlink()
+            replay = await self.chat("查知识库 月球基地", "kb")
+            self.assertTrue(replay[0][1]["cached"])
+            self.assertTrue(replay[0][1]["text_only"])
+            self.assertEqual(replay[-1], response[-1])
+            knowledge_llm.assert_not_called()
+        self.llm.chat_with_tools.assert_not_called()
+        self.assertEqual(len(self.db.get_recent_conversation("default")), 2)
+        self.assertEqual(server._states["default"].turns, 0)
+        for use_fts in (self.db._fts, False):
+            with patch.object(self.db, "_fts", use_fts):
+                self.assertEqual(self.db.get_conversation_context("default", "月球基地"), [])
+        await self.chat("月球基地", "normal")
+        self.assertEqual(self.llm.chat_with_tools.call_args.kwargs["messages"],
+                         [{"role": "user", "content": "月球基地"}])
+        await self.client.delete("/api/memory?conversation_id=default")
+        self.assertIsNone(self.db.get_completed_response("default", "kb"))
 
     async def test_replay_and_clear_only_the_requested_conversation(self):
         await self.chat("a", "1", "desktop")
@@ -210,9 +428,128 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_reminder_polls_only_deliver_once(self):
         self.db.create_reminder("test", 1.0)
         responses = await asyncio.gather(*[
-            self.client.get("/api/reminders/check") for _ in range(2)
+            self.client.post("/api/reminders/check") for _ in range(2)
         ])
         self.assertEqual(sum(len(r.json()["reminders"]) for r in responses), 1)
+
+    async def test_reminder_panel_adds_lists_repeats_and_cancels(self):
+        tomorrow = datetime.combine(date.today() + timedelta(days=1), time(8, 30))
+        response = await self.client.post("/api/reminders", json={
+            "message": "  吃药\n饭后 ", "at": tomorrow.strftime("%Y-%m-%dT%H:%M"), "repeat": "daily"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({k: response.json()[k] for k in ("message", "when", "repeat_label")},
+                         {"message": "吃药 饭后", "when": "明天 08:30", "repeat_label": "每天"})
+        again = (await self.client.post("/api/reminders", json={"message": "再提醒", "delay_minutes": 10})).json()
+        listed = (await self.client.get("/api/reminders")).json()
+        self.assertEqual([r["message"] for r in listed["reminders"]], ["再提醒", "吃药 饭后"])
+        url = "/api/reminders/" + again["id"]
+        self.assertEqual((await self.client.delete(url)).status_code, 200)
+        self.assertEqual((await self.client.delete(url)).status_code, 404)
+        for body, status in (({"message": "x", "at": "昨天"}, 400), ({"message": "x", "at": "2020-01-01 08:00"}, 400),
+                             ({"message": " \n", "at": "08:00"}, 400), ({"message": "", "at": "08:00"}, 422),
+                             ({"message": "x", "at": "08:00", "repeat": "hourly"}, 422)):
+            self.assertEqual((await self.client.post("/api/reminders", json=body)).status_code, status, body)
+        self.assertEqual(self.db.list_reminders()[0]["message"], "吃药 饭后")
+
+    async def test_late_reminder_tells_when_it_was_due_and_stays_in_recent(self):
+        self.db.create_reminder("开会", datetime.now().timestamp() - 3600)
+        row, = (await self.client.post("/api/reminders/check")).json()["reminders"]
+        self.assertIn("提醒：开会（原定 ", row["text"])
+        recent = (await self.client.get("/api/reminders")).json()["recent"]
+        self.assertEqual([r["message"] for r in recent], ["开会"])
+
+    async def test_desktop_is_told_about_due_reminders_and_cannot_break_delivery(self):
+        desk = self.replace(server, "reminder_desk", server.ReminderDesk())
+        seen = []
+
+        def notify(due, visible):
+            seen.append(([r["message"] for r in due], visible))
+            raise RuntimeError("no tray")
+
+        desk.on_due = notify
+        self.db.create_reminder("一", 1.0)
+        with self.assertLogs("jarvis.server", "ERROR"):
+            response = await self.client.post("/api/reminders/check")
+        self.assertEqual(len(response.json()["reminders"]), 1)
+        self.db.create_reminder("二", 1.0)
+        self.assertEqual(desk.for_desktop(), [])  # A visible page asked a moment ago.
+        desk.last_visible_poll -= 60
+        with self.assertLogs("jarvis.server", "ERROR"):
+            desk.for_desktop()
+        self.assertEqual(seen, [(["一"], True), (["二"], False)])
+
+    async def test_background_tab_does_not_take_a_reminder_someone_else_can_show(self):
+        desk = self.replace(server, "reminder_desk", server.ReminderDesk())
+        self.db.create_reminder("一", 1.0)
+
+        async def hidden():
+            response = await self.client.post("/api/reminders/check", json={"visible": False})
+            return len(response.json()["reminders"])
+
+        self.assertEqual(await hidden(), 0)  # Another page may still be visible.
+        desk.last_visible_poll -= 60
+        desk.on_due = lambda due, visible: None
+        self.assertEqual(await hidden(), 0)  # The desktop app shows a system notification.
+        desk.on_due = None
+        self.assertEqual(await hidden(), 1)
+
+    async def test_status_panel_reports_measurements_and_no_personal_details(self):
+        self.replace(server.config, "DEEPSEEK_API_KEY", "")
+        with patch("jarvis.system_info.usage", return_value={"cpu": 7, "memory": 41}), \
+             patch("jarvis.tts._local_tts_available", return_value=False):
+            for backend, voice in (("local", "none"), ("auto", "edge")):
+                with patch.object(server.config, "TTS_BACKEND", backend):
+                    status = (await self.client.get("/api/system")).json()
+                self.assertEqual(status, {"cpu": 7, "memory": 41, "voice": voice, "model": ""})
+        with patch("jarvis.tts._local_tts_available", return_value=True):
+            self.assertEqual((await self.client.get("/api/system")).json()["voice"], "local")
+
+    async def test_pages_name_the_version_and_never_mix_with_older_scripts(self):
+        self.replace(server, "_html_cache", {})
+        for path in ("/", "/pet", "/immersive"):
+            page = (await self.client.get(path)).text
+            self.assertNotIn("{{", page)
+            self.assertIn(f'src="/static/reminders.js?v={server.__version__}"', page)
+            for asset in re.findall(r'"(/static/[^"]+)"', page):
+                response = await self.client.get(asset)
+                self.assertEqual((response.status_code, response.headers["cache-control"]), (200, "no-cache"), asset)
+        self.assertIn("v" + server.__version__, (await self.client.get("/")).text)
+
+    async def test_model_reminder_tools_use_local_time_and_keep_other_texts_private(self):
+        with patch("jarvis.memory.long_term.long_term", self.db):
+            tomorrow = date.today() + timedelta(days=1)
+            result = tools.execute_tool("set_reminder", {"at": f"{tomorrow} 08:00", "message": "吃药", "repeat": "daily"})
+            self.assertEqual(result["message"], "提醒已设置: 每天，下一次是 明天 08:00")
+            self.assertIn("已经过去", tools.execute_tool(
+                "set_reminder", {"at": "2020-01-01 08:00", "message": "x"})["message"])
+            tools.execute_tool("set_timer", {"duration_seconds": 60, "message": "吃水果，私人备注"})
+            result = tools.execute_tool("cancel_reminder", {"keyword": "吃"})
+            self.assertIn("有 2 条提醒", result["message"])
+            self.assertNotIn("私人备注", result["message"])
+            self.assertTrue(tools.execute_tool("cancel_reminder", {"keyword": "吃药"})["success"])
+            self.assertFalse(tools.execute_tool("cancel_reminder", {"keyword": "吃药"})["success"])
+        self.assertEqual([r["message"] for r in self.db.list_reminders()], ["吃水果，私人备注"])
+
+    async def test_sources_reach_the_page_and_errors_hide_details(self):
+        links = [{"title": "天气网", "url": "https://example.invalid/w"}]
+        self.llm.chat_with_tools.side_effect = lambda **kw: iter(
+            [("__sources__", links), "晴", ("__done__", "晴")])
+        response = await self.chat("天气", "w")
+        self.assertIn(("sources", {"sources": links}), response)
+        self.llm.chat_with_tools.side_effect = RuntimeError("secret path")
+        with self.assertLogs("jarvis.llm", "ERROR"):
+            response = await self.chat("天气", "w2")
+        self.assertEqual(response[-1][0], "error")
+        self.assertNotIn("secret", response[-1][1]["message"])
+
+    async def test_requests_from_other_websites_are_refused(self):
+        self.db.create_reminder("test", 1.0)
+        for headers in ({"origin": "https://evil.invalid"}, {"sec-fetch-site": "cross-site"},
+                        {"host": "evil.invalid"}):
+            response = await self.client.post("/api/reminders/check", headers=headers)
+            self.assertEqual(response.status_code, 403)
+        self.assertEqual((await self.client.get("/api/reminders/check")).status_code, 405)
+        self.assertEqual(len(self.db.list_reminders()), 1)
 
     async def test_forget_by_id_only_removes_selected_record(self):
         first = self.db.upsert_profile("habit", "时间", "早上")

@@ -1,0 +1,50 @@
+#visionPanel {
+  --line: #304350; --muted: #a2bac7; --mint: #96e4d5;
+  color-scheme: dark; width: min(820px, calc(100vw - 36px)); margin: auto;
+  max-height: calc(100vh - 40px); overflow: auto; padding: 24px;
+  background: #101b27; border: 1px solid var(--line); border-radius: 18px;
+  color: #e3eff5; font: 14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;
+  pointer-events: auto; user-select: text; text-align: left;
+}
+#visionPanel::backdrop { background: #020914b8; backdrop-filter: blur(5px); }
+#visionPanel.capturing, #visionPanel.capturing::backdrop { opacity: 0; }
+#visionPanel [hidden] { display: none !important; }
+#visionPanel :is(header,.vision-row) { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#visionPanel header { justify-content: space-between; margin-bottom: 18px; }
+#visionPanel h2 { font-size: 20px; margin-bottom: 3px; }
+#visionPanel :is(p,small) { color: var(--muted); font-size: 12px; }
+#visionPanel label { color: #d3e5eb; font-weight: 600; }
+#visionPanel button {
+  cursor: pointer; font: inherit; font-size: 13px; border-radius: 8px;
+  padding: 7px 13px; border: 1px solid #385563; color: var(--mint); background: #18303c;
+}
+#visionPanel button:hover:enabled { background: #244955; }
+#visionPanel button:disabled { cursor: default; opacity: .48; }
+#visionPanel .vision-close { background: transparent; border: 0; font-size: 24px; }
+#visionPanel .vision-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+#visionPanel .vision-preview {
+  background: #0a131e; border: 1px dashed #415f6c; border-radius: 12px;
+  height: 232px; display: grid; place-items: center; overflow: hidden;
+}
+#visionPanel .vision-preview img { width: 100%; height: 230px; object-fit: contain; }
+#visionPanel .vision-empty { text-align: center; }
+#visionPanel .vision-empty svg { color: var(--mint); }
+#visionPanel .vision-empty strong { display: block; margin: 8px 0 3px; font-weight: 500; }
+#visionPanel .vision-row { margin-top: 10px; }
+#visionPanel .vision-text { display: flex; flex-direction: column; gap: 10px; }
+#visionPanel .vision-text .vision-row { margin-top: 0; justify-content: space-between; }
+#visionPanel :is(textarea, input[type=text]) {
+  display: block; color: #e5eff5; font: inherit; font-size: 14px; width: 100%;
+  background: #0a131e; border: 1px solid var(--line); padding: 12px; border-radius: 10px;
+}
+#visionPanel textarea { resize: vertical; flex: 1; min-height: 132px; }
+#visionPanel #visionQuestion { margin-top: 8px; }
+#visionPanel #visionStatus { min-height: 20px; margin: 12px 0; color: var(--mint); }
+#visionPanel #visionConfirm, #visionPanel #visionAnswer { padding: 13px; background: #182c38; border-radius: 10px; margin-top: 12px; }
+#visionPanel #visionAnswer { white-space: pre-wrap; overflow-wrap: anywhere; }
+#visionPanel #visionSend { color: #0d2428; background: var(--mint); font-weight: 600; }
+@media (max-width: 660px) {
+  #visionPanel { padding: 16px; }
+  #visionPanel .vision-columns { grid-template-columns: 1fr; }
+  #visionPanel .vision-preview, #visionPanel .vision-preview img { height: 164px; }
+}

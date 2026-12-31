@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 
@@ -19,6 +20,35 @@ class LongTermMemoryTests(unittest.TestCase):
             conn.close()
         config.SQLITE_PATH = self._old_path
         self._temp_dir.cleanup()
+
+    def test_upgrade_keeps_old_history_and_excludes_knowledge_after_restart(self):
+        config.SQLITE_PATH = os.path.join(self._temp_dir.name, "legacy.db")
+        conn = sqlite3.connect(config.SQLITE_PATH)
+        try:
+            conn.executescript("""
+                CREATE TABLE conversation_turns (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL,
+                    role TEXT NOT NULL, content TEXT NOT NULL, request_id TEXT,
+                    created_at TEXT NOT NULL, UNIQUE(conversation_id, request_id, role)
+                );
+                INSERT INTO conversation_turns VALUES (1, 'a', 'user', '保留历史', 'old', '2025');
+            """)
+        finally:
+            conn.close()
+        store = LongTermMemory()
+        try:
+            store.save_exchange("a", "new", "/kb 资料", "隔离资料", include_in_context=False)
+        finally:
+            store._get_conn().close()
+        store = LongTermMemory()
+        try:
+            self.assertEqual(len(store.get_recent_conversation("a")), 3)
+            context = store.get_conversation_context("a", "资料")
+            self.assertEqual([t["content"] for t in context], ["保留历史"])
+            if store._fts:
+                self.assertEqual(store._execute("SELECT count(*) FROM conversation_search").fetchone()[0], 1)
+        finally:
+            store._get_conn().close()
 
     def test_exchange_is_persistent_and_idempotent(self):
         self.memory.save_exchange("desktop", "req-1", "你好", "你好，主人。")

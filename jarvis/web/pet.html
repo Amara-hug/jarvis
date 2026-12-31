@@ -162,6 +162,13 @@
     white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* Two reminders fit into the small window. More can be reached by scrolling. */
+  .pet-notif-stack:has(.interactive) { max-height: calc(100vh - 30px); overflow-y: auto; scrollbar-width: none; }
+  .pet-notif-item.interactive {
+    flex-shrink: 0; width: 224px; max-width: none; white-space: normal; pointer-events: auto;
+    font-size: 11px; line-height: 1.4; padding: 6px 9px;
+  }
+  .pet-notif-item.interactive button { padding: 1px 8px; }
   .pet-notif-item.removing { opacity: 0; transform: translateY(-8px); transition: opacity 0.25s, transform 0.25s; }
   .pet-notif-badge {
     position: fixed; top: 4px; right: 24px;
@@ -239,6 +246,7 @@
   body[data-state="thinking"] .pet-reticle::after{border-color:rgba(145,130,255,.38);animation-duration:2s}
   body[data-state="speaking"] .pet-reticle{border-color:rgba(113,236,255,.2)}
   @media (prefers-reduced-motion:reduce){.pet-reticle::before,.pet-reticle::after{animation:none}}
+  body.animations-off *, body.animations-off *::before, body.animations-off *::after { animation:none !important; transition:none !important; }
   .pet-approval { position:fixed; z-index:60; inset:8px; display:flex; flex-direction:column; justify-content:center; padding:18px; background:rgba(2,10,18,.97); border:1px solid rgba(255,190,76,.42); color:var(--cyan); opacity:0; pointer-events:none; transition:opacity .16s ease; clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px); }
   .pet-approval.visible { opacity:1; pointer-events:auto; }
   .pet-approval small { color:#ffc56a; font:7px Consolas,monospace; letter-spacing:1.5px; }
@@ -248,6 +256,7 @@
   .pet-approval-actions button { padding:5px 9px; color:var(--cyan); border:1px solid rgba(91,226,255,.24); background:rgba(10,45,62,.48); font:7px Consolas,monospace; cursor:pointer; }
   .pet-approval-actions .approve { color:#041018; background:var(--cyan); border-color:var(--cyan); }
 </style>
+<link rel="stylesheet" href="/static/reminders.css">
 </head>
 <body>
 
@@ -295,6 +304,9 @@
 </div>
 
 <script src="/static/chat-client.js"></script>
+<script src="/static/proactive.js"></script>
+<script src="/static/reminders.js"></script>
+<script src="/static/render-engine.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>
 // ============================================================
@@ -309,11 +321,8 @@ let W, H, cx, cy;
 const STATE = { IDLE: 'idle', WAKING: 'waking', LISTENING: 'listening', THINKING: 'thinking', SPEAKING: 'speaking' };
 let currentState = STATE.IDLE;
 let t = 0;
-let petRenderQuality = 'auto';
-let petEffectiveRenderQuality = 'high';
-let petAnimationsEnabled = true;
-let petLastRenderAt = 0;
-let petRenderSamples = [];
+let petAngle = 0;
+const renderer = JarvisRender.create({ draw: render, resize, pet: true });
 
 // ── Particles ──────────────────────────────
 const MAX_PARTICLES = 72;
@@ -338,36 +347,36 @@ function spawnParticle(bright) {
 
 function initParticles() {
   particles = [];
-  const count = petEffectiveRenderQuality === 'low' ? 30 : petEffectiveRenderQuality === 'balanced' ? 50 : MAX_PARTICLES;
+  const count = renderer.quality === 'low' ? 30 : renderer.quality === 'balanced' ? 50 : MAX_PARTICLES;
   for (let i = 0; i < count; i++) {
     const p = spawnParticle(false);
-    p.life = Math.random();
+    p.life = Math.random() * p.maxLife;
     particles.push(p);
   }
 }
 
-// ── Resize ─────────────────────────────────
+// ── Resize (HiDPI-aware: render at device pixel ratio for crisp output) ──
+let petCanvasDpr = 1;
+
 function resize() {
-  W = canvas.width = window.innerWidth;
-  H = canvas.height = window.innerHeight;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  petCanvasDpr = JarvisRender.fitCanvas(canvas, W, H, renderer.quality);
   cx = W / 2;
   cy = H / 2;
-}
-
-window.addEventListener('resize', () => {
-  resize();
   initParticles();
-});
+  petMotes = null;
+}
 
 // ── Pet Energy Motes ─────────────────────
 let petMotes = null;
-function drawPetMotes() {
+function drawPetMotes(dt) {
   if (!petMotes) {
     petMotes = [];
     for (let i = 0; i < 12; i++) {
       petMotes.push({
-        x: Math.random() * 300, y: Math.random() * 300,
-        baseX: Math.random() * 300,
+        x: 0, y: Math.random() * H,
+        baseX: Math.random() * W,
         size: 0.3 + Math.random() * 0.9,
         alpha: 0.02 + Math.random() * 0.05,
         hue: 190 + Math.random() * 20,
@@ -380,157 +389,139 @@ function drawPetMotes() {
   const active = currentState !== STATE.IDLE;
   const alphaMul = active ? 2.5 : 1;
   for (const m of petMotes) {
-    m.y -= m.speed;
+    m.y -= m.speed * dt;
     m.x = m.baseX + Math.sin(t * 0.01 + m.phase) * m.driftAmp;
     if (m.y < -15) { m.y = H + 15; m.baseX = Math.random() * W; }
     const a = m.alpha * alphaMul;
-    const grad = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.size * 2.5);
-    grad.addColorStop(0, `hsla(${m.hue}, 90%, 75%, ${a})`);
-    grad.addColorStop(1, `hsla(${m.hue}, 70%, 50%, 0)`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, m.size * 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    JarvisRender.drawGlow(ctx, m.hue, m.x, m.y, m.size * 2.5, a);
   }
 }
 
-// ── Draw Core Ring ─────────────────────────
-function drawCore() {
+// ── Draw Core ──────────────────────────────
+function drawCore(dt) {
   const speeds = { idle: 0.3, waking: 1.5, listening: 0.8, thinking: 2.0, speaking: 0.6 };
   const alphas = { idle: 0.5, waking: 1.0, listening: 0.8, thinking: 1.0, speaking: 0.7 };
   const radii = { idle: 28, waking: 35, listening: 32, thinking: 30, speaking: 30 };
   const baseHues = { idle: 195, waking: 190, listening: 185, thinking: 210, speaking: 192 };
 
-  const speed = speeds[currentState] || speeds.idle;
+  petAngle += (speeds[currentState] || speeds.idle) * 0.01 * dt;
   const alpha = alphas[currentState] || alphas.idle;
   const radius = radii[currentState] || radii.idle;
   const baseH = baseHues[currentState] || 195;
+  const hueShift = baseH + Math.sin(t * 0.015) * 6;
 
   // Central glow
   const glowAlpha = 0.06 + Math.sin(t * 0.03) * 0.04;
   const glowSize = currentState === STATE.WAKING ? 40 : currentState === STATE.LISTENING ? 30 : 25;
   const glow = ctx.createRadialGradient(cx, cy, 5, cx, cy, glowSize + 50);
-  glow.addColorStop(0, `hsla(${baseH + Math.sin(t * 0.02) * 8}, 80%, 60%, ${glowAlpha + 0.06})`);
+  glow.addColorStop(0, `hsla(${hueShift}, 80%, 60%, ${glowAlpha + 0.06})`);
   glow.addColorStop(1, 'rgba(0,212,255,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(cx - 100, cy - 100, 200, 200);
 
-  // Ring
-  const angle = t * speed * 0.01;
-  const arcLen = Math.PI * 1.4;
-  const hueShift = baseH + Math.sin(t * 0.015) * 6;
+  // Main ring: full dashed circle, slowly rotating
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(petAngle * 0.5);
+  ctx.strokeStyle = `hsla(${hueShift}, 80%, 65%, ${alpha * 0.7})`;
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash([5, 7]);
+  ctx.lineDashOffset = -t * 0.35;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 
+  // Sweeping arc with bright tip (kept, but layered above the dashed ring)
+  const angle = petAngle;
+  const arcLen = Math.PI * 1.4;
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
-
-  ctx.strokeStyle = `hsla(${hueShift}, 80%, 65%, ${alpha})`;
-  ctx.lineWidth = 1.2;
-  ctx.shadowColor = `hsla(${hueShift}, 80%, 55%, ${alpha * 0.8})`;
-  ctx.shadowBlur = 10;
-
+  ctx.strokeStyle = `hsla(${hueShift}, 80%, 70%, ${alpha})`;
+  ctx.lineWidth = 1.3;
+  if (renderer.quality !== 'low') {
+    ctx.shadowColor = `hsla(${hueShift}, 80%, 58%, ${alpha * 0.9})`;
+    ctx.shadowBlur = 10;
+  }
   ctx.beginPath();
   ctx.arc(0, 0, radius, -arcLen / 2, arcLen / 2);
   ctx.stroke();
 
-  // Tip dot
   const tipX = Math.cos(arcLen / 2) * radius;
   const tipY = Math.sin(arcLen / 2) * radius;
-  ctx.fillStyle = `hsla(${hueShift + 10}, 90%, 80%, ${alpha + 0.2})`;
+  ctx.fillStyle = `hsla(${hueShift + 10}, 90%, 82%, ${alpha + 0.2})`;
   ctx.beginPath();
-  ctx.arc(tipX, tipY, 2, 0, Math.PI * 2);
+  ctx.arc(tipX, tipY, 2.2, 0, Math.PI * 2);
   ctx.fill();
-
   ctx.restore();
 
-  // Center dot
-  const dotAlpha = 0.4 + Math.sin(t * 0.04) * 0.3;
-  ctx.fillStyle = `hsla(${hueShift + 10}, 90%, 85%, ${dotAlpha})`;
-  ctx.shadowColor = 'rgba(0,212,255,0.8)';
-  ctx.shadowBlur = 12;
+  // Orbiting satellite particles on the ring
+  for (let s = 0; s < 2; s++) {
+    const satAngle = angle + Math.PI * s;
+    const sx = cx + Math.cos(satAngle) * radius;
+    const sy = cy + Math.sin(satAngle) * radius;
+    ctx.save();
+    ctx.fillStyle = `hsla(${hueShift + 14}, 90%, 88%, ${0.6 * alpha})`;
+    JarvisRender.drawGlow(ctx, hueShift + 5, sx, sy, 6, 0.35 * alpha);
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Inner counter-rotating ring
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-petAngle * 0.7);
+  ctx.strokeStyle = `hsla(${hueShift - 12}, 85%, 72%, ${alpha * 0.5})`;
+  ctx.lineWidth = 0.8;
+  ctx.setLineDash([2, 6]);
   ctx.beginPath();
-  ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius * 0.68, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Center core: layered nucleus that breathes with state
+  const breathe = 1 + Math.sin(t * 0.035) * 0.18;
+  const coreR = 3.2 * breathe * (currentState === STATE.WAKING ? 1.5 : 1);
+  ctx.save();
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR * 2.6);
+  core.addColorStop(0, `hsla(${hueShift + 12}, 100%, 96%, ${0.95 * alpha})`);
+  core.addColorStop(0.35, `hsla(${hueShift}, 95%, 75%, ${0.6 * alpha})`);
+  core.addColorStop(1, 'rgba(0,212,255,0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(cx, cy, coreR * 2.6, 0, Math.PI * 2);
   ctx.fill();
-  ctx.shadowBlur = 0;
+
+  ctx.fillStyle = `hsla(${hueShift + 12}, 100%, 96%, ${0.85 * alpha})`;
+  JarvisRender.drawGlow(ctx, hueShift, cx, cy, 12, 0.33 * alpha);
+  ctx.beginPath();
+  ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 // ── Draw Particles ─────────────────────────
-function drawParticles() {
+function drawParticles(dt) {
+  JarvisRender.stepParticles(particles, dt, {
+    state: currentState, cx, cy, width: W, height: H, spawn: spawnParticle, pet: true,
+  });
   for (const p of particles) {
-    p.life += 0.0004;
-    if (p.life >= p.maxLife) {
-      Object.assign(p, spawnParticle(
-        currentState === STATE.WAKING || currentState === STATE.LISTENING || currentState === STATE.SPEAKING
-      ));
-      p.life = 0;
-    }
-
     const progress = p.life / p.maxLife;
     const fade = progress < 0.2 ? progress / 0.2 : progress > 0.7 ? (1 - progress) / 0.3 : 1;
-
-    if (currentState === STATE.WAKING) {
-      const dx = cx - p.x;
-      const dy = cy - p.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
-      const force = 4.0 / dist;
-      p.vx += dx / dist * force * 0.03;
-      p.vy += dy / dist * force * 0.03;
-      p.vx *= 0.95;
-      p.vy *= 0.95;
-    } else if (currentState === STATE.LISTENING) {
-      const dx = cx - p.x;
-      const dy = cy - p.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
-      const force = 1.5 / dist;
-      p.vx += dx / dist * force * 0.02;
-      p.vy += dy / dist * force * 0.02;
-      p.vx *= 0.98;
-      p.vy *= 0.98;
-    } else if (currentState === STATE.THINKING) {
-      const dx = cx - p.x;
-      const dy = cy - p.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
-      const orbitForce = 0.04;
-      p.vx += (-dy / dist) * orbitForce;
-      p.vy += (dx / dist) * orbitForce;
-      p.vx *= 0.995;
-      p.vy *= 0.995;
-    } else if (currentState === STATE.SPEAKING) {
-      const dx = p.x - cx;
-      const dy = p.y - cy;
-      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
-      p.vx += dx / dist * 0.01;
-      p.vy += dy / dist * 0.01;
-      p.vx *= 0.995;
-      p.vy *= 0.995;
-    }
-
-    p.x += p.vx;
-    p.y += p.vy;
-
-    if (p.x < -30) p.x = W + 30;
-    if (p.x > W + 30) p.x = -30;
-    if (p.y < -30) p.y = H + 30;
-    if (p.y > H + 30) p.y = -30;
-
-    // Draw as glowing sphere (no trails)
     const pulseSize = 1 + Math.sin(t * 0.05 + p.pulse) * 0.3;
     const r = p.size * pulseSize * (currentState === STATE.IDLE ? 1 : 1.6);
     const alpha = p.alpha * fade;
-    const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-    grad.addColorStop(0, `hsla(${p.hue}, 90%, 80%, ${alpha})`);
-    grad.addColorStop(0.3, `hsla(${p.hue}, 80%, 60%, ${alpha * 0.6})`);
-    grad.addColorStop(1, `hsla(${p.hue}, 70%, 50%, 0)`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.fill();
+    JarvisRender.drawGlow(ctx, p.hue, p.x, p.y, r, alpha);
   }
 }
 
 // ── State Management ───────────────────────
 function setState(newState) {
   currentState = newState;
+  renderer.invalidate();
   document.body.dataset.state = newState;
   const dot = document.getElementById('petStatusDot');
   const flash = document.getElementById('wakeFlash');
@@ -546,8 +537,10 @@ function setState(newState) {
     case STATE.WAKING:
       stateLabel.textContent = 'INITIALIZING';
       dot.classList.add('waking');
-      flash.classList.add('active');
-      setTimeout(() => flash.classList.remove('active'), 400);
+      if (renderer.animated) {
+        flash.classList.add('active');
+        setTimeout(() => flash.classList.remove('active'), 400);
+      }
       dot.title = '正在唤醒...';
       break;
     case STATE.LISTENING:
@@ -577,6 +570,12 @@ function updatePetStatus(status, round) {
     return;
   }
   switch (status) {
+    case 'planning':
+      stateLabel.textContent = '本地任务执行中';
+      break;
+    case 'aggregating':
+      stateLabel.textContent = '正在汇总结果';
+      break;
     case 'thinking':
       stateLabel.textContent = 'PROCESSING';
       break;
@@ -587,7 +586,7 @@ function updatePetStatus(status, round) {
       if (status && status.startsWith('tool:')) {
         const name = status.slice(5);
         stateLabel.textContent = 'EXEC: ' + name.toUpperCase();
-        showPetText('正在执行: ' + name);
+        showPetText(window.jarvisChat.toolStatus(status));
       } else if (status) {
         stateLabel.textContent = status.toUpperCase();
       }
@@ -608,6 +607,8 @@ function playChime() {
     osc.frequency.linearRampToValueAtTime(1320, audioCtx.currentTime + 0.1);
     gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+    // Browsers only allow a few open audio contexts at a time.
+    osc.onended = () => audioCtx.close();
     osc.start(audioCtx.currentTime);
     osc.stop(audioCtx.currentTime + 0.35);
   } catch (e) {}
@@ -1440,6 +1441,7 @@ async function processUserInput(text) {
 
   let lastError = null;
   let fullText = '';
+  let textOnly = false;
   let startedSpeaking = false;
   let receivedAnyText = false;
   const maxRetries = 2;
@@ -1474,14 +1476,16 @@ async function processUserInput(text) {
 
       for await (const [event, data] of window.jarvisChat.events(resp)) {
         if (chatController.signal.aborted || activeChatRequestId !== requestId) return;
-        if (event === 'text') {
+        if (event === 'meta') {
+          textOnly = Boolean(data.text_only);
+        } else if (event === 'text') {
           if (!startedSpeaking) {
             setState(STATE.SPEAKING);
             startedSpeaking = true;
           }
           receivedAnyText = true;
           fullText += data.text;
-          speechStream.push(data.text);
+          if (!textOnly) speechStream.push(data.text);
           showPetText(fullText.slice(-80));
         } else if (event === 'error') {
           fullText = '出了点问题: ' + data.message;
@@ -1497,7 +1501,7 @@ async function processUserInput(text) {
         } else if (event === 'cancelled') {
           throw new DOMException('Chat cancelled', 'AbortError');
         } else if (event === 'done' && data.text && data.text !== fullText) {
-          if (data.text.startsWith(fullText)) speechStream.push(data.text.slice(fullText.length));
+          if (!textOnly && data.text.startsWith(fullText)) speechStream.push(data.text.slice(fullText.length));
           fullText = data.text;
           showPetText(fullText.slice(-80));
         }
@@ -1570,13 +1574,20 @@ function showPetNotification(msg, duration = 3000) {
   const stack = document.getElementById('petNotifStack');
   if (!stack) return;
   while (stack.children.length >= 3) {
-    const oldest = stack.firstElementChild;
+    // Reminders wait for an answer, so passing messages make room first.
+    const items = Array.from(stack.children);
+    const oldest = items.find(node => !node.classList.contains('interactive')) || items[0];
     clearTimeout(oldest._timer);
     oldest.remove();
   }
   const item = document.createElement('div');
   item.className = 'pet-notif-item';
-  item.textContent = msg;
+  if (typeof msg === 'string') {
+    item.textContent = msg;
+  } else {
+    item.classList.add('interactive');
+    item.appendChild(msg);
+  }
   stack.appendChild(item);
   updateNotifBadge();
   const timer = setTimeout(() => {
@@ -1584,6 +1595,7 @@ function showPetNotification(msg, duration = 3000) {
     setTimeout(() => { if (item.parentNode) item.remove(); updateNotifBadge(); }, 250);
   }, duration);
   item._timer = timer;
+  return item;
 }
 
 function updateNotifBadge() {
@@ -1754,40 +1766,13 @@ function updatePetClock() {
 }
 
 // ── Render Loop ─────────────────────────────
-function updatePetAdaptiveQuality(cost) {
-  if (petRenderQuality !== 'auto') return;
-  petRenderSamples.push(cost);
-  if (petRenderSamples.length < 90) return;
-  const average = petRenderSamples.reduce((sum, value) => sum + value, 0) / petRenderSamples.length;
-  petRenderSamples = [];
-  let next = petEffectiveRenderQuality;
-  if (average > 12) next = 'low';
-  else if (average > 7 && next === 'high') next = 'balanced';
-  else if (average < 3 && next === 'low') next = 'balanced';
-  else if (average < 2 && next === 'balanced') next = 'high';
-  if (next !== petEffectiveRenderQuality) {
-    petEffectiveRenderQuality = next;
-    initParticles();
-    petMotes = null;
-  }
-}
-
-function render(now = performance.now()) {
-  requestAnimationFrame(render);
-  if (document.hidden) return;
-  const interval = !petAnimationsEnabled ? 500 :
-    petEffectiveRenderQuality === 'low' ? 1000 / 30 :
-    petEffectiveRenderQuality === 'balanced' ? 1000 / 45 : 1000 / 60;
-  if (now - petLastRenderAt < interval) return;
-  petLastRenderAt = now;
-  const started = performance.now();
-  if (petAnimationsEnabled) t++;
-  if (t > 100000) t = 0;
+function render(dt) {
+  t += dt;
+  ctx.setTransform(petCanvasDpr, 0, 0, petCanvasDpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  if (petEffectiveRenderQuality !== 'low') drawPetMotes();
-  drawParticles();
-  drawCore();
-  updatePetAdaptiveQuality(performance.now() - started);
+  if (renderer.quality !== 'low') drawPetMotes(dt);
+  drawParticles(dt);
+  drawCore(dt);
 }
 
 async function loadPetSettings() {
@@ -1796,55 +1781,50 @@ async function loadPetSettings() {
     if (!resp.ok) return;
     const settings = await resp.json();
     voiceEnabled = settings.voice_enabled !== false;
-    petRenderQuality = ['auto', 'high', 'balanced', 'low'].includes(settings.render_quality)
-      ? settings.render_quality : 'auto';
-    petEffectiveRenderQuality = petRenderQuality === 'auto' ? 'high' : petRenderQuality;
-    petAnimationsEnabled = settings.animations_enabled !== false;
-    initParticles();
-    petMotes = null;
+    renderer.configure(settings);
   } catch (error) {
     console.warn('Pet settings load failed:', error);
   }
 }
 
 // ── Init ────────────────────────────────────
-resize();
 updatePetClock();
 setInterval(updatePetClock, 10000);
 setInterval(savePetPosition, 5000);
 
 // Defer heavy init for fast first paint
 setTimeout(() => {
-  initParticles();
   loadPetSettings();
-  render();
+  renderer.start();
 }, 50);
 
 // ── Hourly chime ────────────────────────────
+function chimeAllowed(now) {
+  // After the computer slept, an overdue timer fires at some odd minute. Stay silent then.
+  return now.getMinutes() === 0 && now.getHours() >= 8 && now.getHours() < 22 &&
+    voiceEnabled && currentState === STATE.IDLE;
+}
+
 function scheduleHourlyChime() {
   const now = new Date();
   const msToNextHour = (60 - now.getMinutes()) * 60000 - now.getSeconds() * 1000 - now.getMilliseconds();
   setTimeout(() => {
-    if (currentState === STATE.IDLE) playChime();
-    setInterval(() => { if (currentState === STATE.IDLE) playChime(); }, 3600000);
+    if (chimeAllowed(new Date())) playChime();
+    scheduleHourlyChime();
   }, msToNextHour);
 }
 scheduleHourlyChime();
 
 // ── Reminder polling ────────────────────────
-async function checkReminders() {
-  if (document.hidden) return;
-  try {
-    const resp = await fetch('/api/reminders/check');
-    if (!resp.ok) return;
-    const data = await resp.json();
-    for (const r of (data.reminders || [])) {
-      showPetNotification('提醒: ' + r.message, 8000);
-      playChime();
-    }
-  } catch (e) {}
-}
-setInterval(checkReminders, 15000);
+// While the pet is hidden, the desktop app shows a system notification instead.
+const checkReminders = jarvisReminders.start(reminder => {
+  const item = showPetNotification(jarvisReminders.notice(reminder, () => {
+    clearTimeout(item._timer);
+    item.remove();
+    updateNotifBadge();
+  }), 600000);
+  playChime();
+});
 checkServerHealth();
 setInterval(checkServerHealth, 15000);
 
@@ -1852,6 +1832,7 @@ setState(STATE.IDLE);
 setTimeout(startWakeWordListening, 300);
 
 document.addEventListener('visibilitychange', () => {
+  renderer.visibilityChanged();
   if (document.hidden) {
     stopPetListening();
     return;
@@ -1873,6 +1854,11 @@ function notifyDesktopReady() {
 }
 notifyDesktopReady();
 window.addEventListener('pywebviewready', notifyDesktopReady);
+
+jarvisProactive.start(
+  () => currentState === STATE.IDLE && !document.getElementById('petTextInput').value,
+  message => showPetNotification(message, 10000)
+);
 </script>
 </body>
 </html>

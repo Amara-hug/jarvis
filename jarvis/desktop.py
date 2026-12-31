@@ -1,11 +1,15 @@
 """
 Jarvis Desktop App — immersive fullscreen window + system tray + global hotkey.
 """
+import logging
 import sys
 import os
 import threading
 import time
 
+logger = logging.getLogger(__name__)
+
+STARTUP_SECONDS = 60
 # Heavy desktop and web dependencies are loaded on the threads that use them.
 # Keeping this module light makes the command respond immediately after launch.
 webview = None
@@ -66,18 +70,27 @@ body{display:grid;place-items:center;background:radial-gradient(circle at 50% 48
 @keyframes r{to{transform:rotate(360deg)}}@keyframes p{50%{opacity:.55;transform:scale(.96)}}
 </style></head><body><div class="frame"></div><div class="tag">JARVIS // BOOT</div><div class="core"></div><div class="label">NEURAL CORE ONLINE</div></body></html>"""
 
+FAILED_HTML = """<!doctype html>
+<html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%}body{display:grid;place-content:center;justify-items:center;gap:12px;padding:0 20px;box-sizing:border-box;background:#020912;color:#cfefff;font:13px/1.6 Microsoft YaHei,Segoe UI,sans-serif;text-align:center}
+button{padding:6px 18px;border:1px solid #2ea8c8;border-radius:4px;background:none;color:#7cecff;font:inherit;cursor:pointer}
+</style></head><body><div>Jarvis 没有启动成功。<br>原因记录在项目的 jarvis.log 中。</div>
+<button onclick="window.pywebview.api.exit_app()">退出</button></body></html>"""
+
 
 class JarvisDesktopApp:
     """Manages the desktop window, system tray, and server lifecycle."""
 
-    def __init__(self, port: int = 8800):
-        self.port = port
+    def __init__(self, port: int | None = None):
+        from jarvis.config import config
+        self.port = port or config.PORT
         self._pet_window = None
         self._immersive_window = None
         self._tray_icon = None
         self._hotkey_listener = None
         self._server_thread = None
         self._active_mode = "pet"  # "pet" or "immersive"
+        self._visible = True
         self._server_ready = False
         self._frontend_ready = {"pet": False, "immersive": False}
         self._pending_mic = False
@@ -86,12 +99,15 @@ class JarvisDesktopApp:
     # ── Server ──────────────────────────────────────────
 
     def _start_server(self, listener):
-        import uvicorn
-        from jarvis.server import app
-        config = uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning")
-        server = uvicorn.Server(config)
-        with listener:
-            server.run(sockets=[listener])
+        try:
+            import uvicorn
+            from jarvis.server import app
+            config = uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning")
+            server = uvicorn.Server(config)
+            with listener:
+                server.run(sockets=[listener])
+        except Exception:
+            logger.exception("The local server stopped")
 
     # ── Screen ────────────────────────────────────────
 
@@ -99,6 +115,71 @@ class JarvisDesktopApp:
         import ctypes
         user32 = ctypes.windll.user32
         return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+
+    @staticmethod
+    def _on_any_monitor(x: int, y: int) -> bool:
+        import ctypes
+        from ctypes import wintypes
+        find = ctypes.windll.user32.MonitorFromPoint
+        find.argtypes, find.restype = [wintypes.POINT, wintypes.DWORD], wintypes.HANDLE
+        return bool(find(wintypes.POINT(x, y), 0))
+
+    def _pet_position(self, width: int, height: int) -> tuple[int, int]:
+        """Restore the last position if it is still visible on a connected monitor."""
+        from jarvis.config import RuntimeConfig
+
+        screen_w, screen_h = self._get_screen_dimensions()
+        x, y = RuntimeConfig.get("pet_x"), RuntimeConfig.get("pet_y")
+        if not all(isinstance(value, int) and abs(value) < 100_000 for value in (x, y)):
+            x, y = screen_w - width - 40, screen_h - height - 60
+        center_x, center_y = x + width // 2, y + height // 2
+        on_main = 0 <= center_x < screen_w and 0 <= center_y < screen_h
+        if not on_main and self._on_any_monitor(center_x, center_y):
+            return x, y
+        return max(0, min(x, screen_w - width)), max(0, min(y, screen_h - height))
+
+    # ── Show and hide ─────────────────────────────────
+
+    @staticmethod
+    def _call(window, action: str):
+        if window:
+            try:
+                getattr(window, action)()
+            except Exception:
+                logger.warning("Window action failed: %s", action)
+
+    def _show(self, mode: str | None = None):
+        """Show the pet or the immersive view, and hide the other one."""
+        self._active_mode = mode or self._active_mode
+        windows = [self._pet_window, self._immersive_window]
+        if self._active_mode == "immersive":
+            windows.reverse()
+        self._call(windows[1], "hide")
+        self._call(windows[0], "show")
+        self._call(windows[0], "restore")
+        self._visible = True
+
+    def _hide(self):
+        self._call(self._pet_window, "hide")
+        self._call(self._immersive_window, "hide")
+        self._visible = False
+
+    @staticmethod
+    def _in_foreground() -> bool:
+        import ctypes
+        from ctypes import wintypes
+        user32, owner = ctypes.windll.user32, wintypes.DWORD()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(owner))
+        return owner.value == os.getpid()
+
+    def _toggle_window(self):
+        """Hide a visible window. An immersive view behind other windows comes forward instead."""
+        if self._visible and (self._active_mode == "pet" or self._in_foreground()):
+            self._hide()
+        else:
+            self._show()
 
     # ── Window (pywebview) ─────────────────────────────
 
@@ -119,46 +200,16 @@ class JarvisDesktopApp:
                     threading.Thread(target=self_ref._dispatch_mic, daemon=True).start()
 
             def switch_to_immersive(self_js):
-                if self_ref._pet_window:
-                    try: self_ref._pet_window.hide()
-                    except Exception: pass
-                if self_ref._immersive_window:
-                    try:
-                        self_ref._immersive_window.show()
-                        self_ref._immersive_window.restore()
-                    except Exception: pass
-                self_ref._active_mode = "immersive"
+                self_ref._show("immersive")
 
             def switch_to_pet(self_js):
-                if self_ref._immersive_window:
-                    try: self_ref._immersive_window.hide()
-                    except Exception: pass
-                if self_ref._pet_window:
-                    try:
-                        self_ref._pet_window.show()
-                        self_ref._pet_window.restore()
-                    except Exception: pass
-                self_ref._active_mode = "pet"
+                self_ref._show("pet")
 
             def hide_window(self_js):
-                if self_ref._pet_window:
-                    try: self_ref._pet_window.hide()
-                    except Exception: pass
-                if self_ref._immersive_window:
-                    try: self_ref._immersive_window.hide()
-                    except Exception: pass
+                self_ref._hide()
 
             def show_window(self_js):
-                if self_ref._active_mode == "pet" and self_ref._pet_window:
-                    try:
-                        self_ref._pet_window.show()
-                        self_ref._pet_window.restore()
-                    except Exception: pass
-                elif self_ref._immersive_window:
-                    try:
-                        self_ref._immersive_window.show()
-                        self_ref._immersive_window.restore()
-                    except Exception: pass
+                self_ref._show()
 
             def minimize_window(self_js):
                 try:
@@ -180,16 +231,8 @@ class JarvisDesktopApp:
 
         js_api = JarvisAPI()
 
-        # Pet window position: use saved or default bottom-right
-        from jarvis.config import RuntimeConfig
-
-        screen_w, screen_h = self._get_screen_dimensions()
         pet_w, pet_h = 280, 220
-        pet_x = RuntimeConfig.get("pet_x", screen_w - pet_w - 40)
-        pet_y = RuntimeConfig.get("pet_y", screen_h - pet_h - 60)
-        # Ensure position is within screen bounds
-        pet_x = max(0, min(pet_x, screen_w - pet_w))
-        pet_y = max(0, min(pet_y, screen_h - pet_h))
+        pet_x, pet_y = self._pet_position(pet_w, pet_h)
 
         # Create pet window (default visible)
         self._pet_window = webview.create_window(
@@ -230,8 +273,10 @@ class JarvisDesktopApp:
 
     def _initialize_after_gui(self):
         """Finish startup after the native UI has already painted."""
-        if not self._wait_for_server(timeout=10.0):
-            print("ERROR: Server failed to start within 10 seconds")
+        if not self._wait_for_server():
+            logger.error("The local server did not answer. Showing the error page.")
+            print("Jarvis 启动失败，详情见 jarvis.log。")
+            self._pet_window.load_html(FAILED_HTML)
             return
 
         self._server_ready = True
@@ -239,8 +284,8 @@ class JarvisDesktopApp:
             self._pet_window.load_url(f"http://127.0.0.1:{self.port}/pet")
             self._immersive_window.load_url(f"http://127.0.0.1:{self.port}/immersive")
             self._immersive_window.hide()
-        except Exception as exc:
-            print(f"ERROR: Failed to load Jarvis UI: {exc}")
+        except Exception:
+            logger.exception("Loading the pages failed")
 
         threading.Thread(target=self._activate_integrations, daemon=True).start()
 
@@ -252,15 +297,34 @@ class JarvisDesktopApp:
             threading.Thread(target=self._create_tray_icon, daemon=True).start()
         if HAS_PYNPUT:
             self._register_hotkey()
+        self._watch_reminders()
 
     def _on_window_closing(self):
-        if self._pet_window:
-            try: self._pet_window.hide()
-            except Exception: pass
-        if self._immersive_window:
-            try: self._immersive_window.hide()
-            except Exception: pass
+        self._hide()
         return False
+
+    # ── Reminders ─────────────────────────────────────
+
+    def _on_due(self, due: list[dict], page_shows_it: bool):
+        """Add a system notification unless a visible window shows the reminder itself."""
+        if self._tray_icon and not (page_shows_it and self._visible):
+            for row in due:
+                # Windows limits both texts and rejects anything longer.
+                self._tray_icon.notify(row["text"][:250], "Jarvis 提醒")
+
+    def _watch_reminders(self):
+        """Visible pages collect due reminders. Take over while every window is hidden."""
+        from jarvis.server import reminder_desk
+
+        reminder_desk.on_due = self._on_due
+        while True:
+            time.sleep(10)
+            # Without a tray icon nobody would see the notice, so leave it for the pages.
+            if self._tray_icon:
+                try:
+                    reminder_desk.for_desktop()
+                except Exception:
+                    logger.exception("Checking reminders failed")
 
     # ── System Tray (pystray) ──────────────────────────
 
@@ -279,60 +343,19 @@ class JarvisDesktopApp:
         draw.ellipse([11, 11, 21, 21], fill=(100, 230, 255, 255))
 
         menu = pystray.Menu(
-            pystray.MenuItem("显示 J.A.R.V.I.S.", self._toggle_window, default=True),
-            pystray.MenuItem("切换至沉浸模式", self._switch_to_immersive_tray),
-            pystray.MenuItem("切换至桌面宠物", self._switch_to_pet_tray),
+            pystray.MenuItem("显示 J.A.R.V.I.S.", lambda: self._show(), default=True),
+            pystray.MenuItem("隐藏", lambda: self._hide()),
+            pystray.MenuItem("切换至沉浸模式", lambda: self._show("immersive")),
+            pystray.MenuItem("切换至桌面宠物", lambda: self._show("pet")),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("退出", self._exit_app),
         )
 
-        self._tray_icon = pystray.Icon("jarvis", img, "J.A.R.V.I.S.", menu)
-        self._tray_icon.run()
+        def ready(icon):
+            icon.visible = True
+            self._tray_icon = icon
 
-    def _toggle_window(self):
-        """Toggle visibility of the active-mode window."""
-        if self._active_mode == "pet" and self._pet_window:
-            try:
-                self._pet_window.show()
-                self._pet_window.restore()
-            except Exception:
-                pass
-        elif self._active_mode == "immersive" and self._immersive_window:
-            try:
-                self._immersive_window.show()
-                self._immersive_window.restore()
-            except Exception:
-                pass
-        else:
-            # Fallback: show whichever exists
-            try:
-                if self._pet_window:
-                    self._pet_window.show()
-                    self._pet_window.restore()
-            except Exception:
-                pass
-
-    def _switch_to_immersive_tray(self):
-        try:
-            if self._pet_window: self._pet_window.hide()
-        except Exception: pass
-        try:
-            if self._immersive_window:
-                self._immersive_window.show()
-                self._immersive_window.restore()
-        except Exception: pass
-        self._active_mode = "immersive"
-
-    def _switch_to_pet_tray(self):
-        try:
-            if self._immersive_window: self._immersive_window.hide()
-        except Exception: pass
-        try:
-            if self._pet_window:
-                self._pet_window.show()
-                self._pet_window.restore()
-        except Exception: pass
-        self._active_mode = "pet"
+        pystray.Icon("jarvis", img, "J.A.R.V.I.S.", menu).run(setup=ready)
 
     # ── Global Hotkey ──────────────────────────────────
 
@@ -340,45 +363,21 @@ class JarvisDesktopApp:
         if not HAS_PYNPUT:
             return
 
-        def on_activate():
-            self._toggle_window()
+        def in_background(action):
+            # A slow callback would delay every key press on the computer.
+            return lambda: threading.Thread(target=action, daemon=True).start()
 
-        def on_mic_activate():
-            """Dispatch without blocking pynput's keyboard listener thread."""
-            threading.Thread(target=self._dispatch_mic, daemon=True).start()
-
-        # Ctrl+Shift+J — toggle window visibility
-        hotkey = keyboard.HotKey(
-            keyboard.HotKey.parse('<ctrl>+<shift>+j'),
-            on_activate
-        )
-
-        # Ctrl+M — activate voice input
-        mic_hotkey = keyboard.HotKey(
-            keyboard.HotKey.parse('<ctrl>+m'),
-            on_mic_activate
-        )
-
-        def on_press(key):
-            try:
-                hotkey.press(key)
-                mic_hotkey.press(key)
-            except Exception:
-                pass
-
-        def on_release(key):
-            try:
-                hotkey.release(key)
-                mic_hotkey.release(key)
-            except Exception:
-                pass
-
-        self._hotkey_listener = keyboard.Listener(
-            on_press=on_press,
-            on_release=on_release,
-        )
-        self._hotkey_listener.daemon = True
-        self._hotkey_listener.start()
+        # GlobalHotKeys compares keys independently of modifiers and layout. Comparing
+        # the raw events never matched, because Ctrl changes the reported character.
+        try:
+            self._hotkey_listener = keyboard.GlobalHotKeys({
+                "<ctrl>+<shift>+j": in_background(self._toggle_window),
+                "<ctrl>+m": in_background(self._dispatch_mic),
+            })
+            self._hotkey_listener.daemon = True
+            self._hotkey_listener.start()
+        except Exception:
+            logger.exception("Global hotkeys are unavailable")
 
     def _dispatch_mic(self):
         """Activate voice input, or queue it until the frontend is ready."""
@@ -390,6 +389,8 @@ class JarvisDesktopApp:
         window = self._immersive_window if mode == "immersive" else self._pet_window
         if not window:
             return
+        if not self._visible:
+            self._show()
 
         try:
             window.evaluate_js(
@@ -398,12 +399,12 @@ class JarvisDesktopApp:
         except Exception:
             self._pending_mic = True
 
-    def _wait_for_server(self, timeout: float = 10.0):
-        """Wait until the server is ready to accept connections."""
+    def _wait_for_server(self, timeout: float = STARTUP_SECONDS):
+        """Wait for the first answer. A cold start can take a while on a busy computer."""
         import urllib.request
         url = f"http://127.0.0.1:{self.port}/api/health"
         start = time.time()
-        while time.time() - start < timeout:
+        while time.time() - start < timeout and self._server_thread.is_alive():
             try:
                 urllib.request.urlopen(url, timeout=0.5)
                 return True
@@ -416,7 +417,9 @@ class JarvisDesktopApp:
     def run(self):
         # Reserve the port before starting a window or registering hotkeys.
         from jarvis.__main__ import bind_server_socket
+        from jarvis.diagnostics import configure_logging
         listener = bind_server_socket(self.port)
+        configure_logging()
 
         # 2. Start server in daemon thread
         self._server_thread = threading.Thread(

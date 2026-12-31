@@ -4,35 +4,38 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function element() {
+function element(canvas = {}) {
   const classes = new Set();
   return {
     children: [], value: '', dataset: {}, style: {},
     classList: {
       add: key => classes.add(key), remove: key => classes.delete(key),
       contains: key => classes.has(key),
+      toggle(key, enabled) { if (enabled) classes.add(key); else classes.delete(key); },
     },
     get firstElementChild() { return this.children[0]; },
     appendChild(node) { this.children.push(node); node.parentNode = this; },
-    replaceChildren() { this.children = []; },
+    append(...nodes) { nodes.forEach(node => this.appendChild(node)); },
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+    setAttribute(name, value) { this[name] = value; },
     remove() { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); },
-    focus() {}, blur() {}, getContext() { return {}; },
+    focus() {}, blur() {}, getContext() { return canvas; },
     addEventListener(type, fn) { this['on' + type] = fn; },
   };
 }
 
-function page(name) {
+function page(name, canvas = {}) {
   const nodes = new Map();
   const handlers = {};
   const byId = id => {
-    if (!nodes.has(id)) nodes.set(id, element());
+    if (!nodes.has(id)) nodes.set(id, element(canvas));
     return nodes.get(id);
   };
   let scheduled = 0;
   const ctx = vm.createContext({
     console, TextDecoder, AbortController, AbortSignal, DOMException, performance,
     document: {
-      body: element(), readyState: 'loading', createElement: element, getElementById: byId,
+      body: element(), readyState: 'loading', createElement: () => element(canvas), getElementById: byId,
       addEventListener(type, fn) { handlers[type] = fn; },
       querySelector() { return null; },
     },
@@ -53,6 +56,163 @@ function page(name) {
   }
   return { ctx, handlers, byId };
 }
+
+// Drive actual page scripts with fake animation frames and a counting canvas.
+function animationPage(name) {
+  const calls = {};
+  const canvas = new Proxy({ globalAlpha: 1 }, {
+    get(target, key) {
+      if (key in target) return target[key];
+      return (...args) => {
+        assert.ok(!args.some(arg => typeof arg === 'number' && !Number.isFinite(arg)), key);
+        calls[key] = (calls[key] || 0) + 1;
+        if (key === 'createRadialGradient' || key === 'createLinearGradient') {
+          return { addColorStop() {} };
+        }
+      };
+    },
+  });
+  const { ctx, handlers } = page(name, canvas);
+  const queue = new Map();
+  let id = 0;
+  Object.assign(ctx, {
+    innerWidth: name === 'pet' ? 280 : 1280,
+    innerHeight: name === 'pet' ? 220 : 720,
+    devicePixelRatio: 3,
+    requestAnimationFrame(fn) { queue.set(++id, fn); return id; },
+    cancelAnimationFrame(key) { queue.delete(key); },
+  });
+  const run = code => vm.runInContext(code, ctx, { timeout: 1000 });
+  function tick(now) {
+    assert.equal(queue.size, 1);
+    const [key, fn] = queue.entries().next().value;
+    queue.delete(key);
+    fn(now);
+  }
+  return { ctx, handlers, queue, tick, run, calls };
+}
+
+for (const name of ['pet', 'immersive']) {
+  const angle = name === 'pet' ? 'petAngle' : 'coreAngle';
+  test(name + ' freezes particles and paints state changes only once with animation off', () => {
+    const { ctx, run, queue, tick, handlers } = animationPage(name);
+    run('renderer.start()');
+    tick(0);
+    tick(17);
+    run('renderer.configure({animations_enabled:false})');
+    tick(34);
+    assert.equal(queue.size, 0);
+    assert.ok(ctx.document.body.classList.contains('animations-off'));
+    const snapshot = 'JSON.stringify([t, ' + angle + ', particles, ' +
+      (name === 'pet' ? 'petMotes' : 'energyMotes') + '])';
+    const frozen = run(snapshot);
+    run('setState(STATE.LISTENING); setState(STATE.SPEAKING)');
+    tick(5000);
+    assert.equal(queue.size, 0);
+    assert.equal(run(snapshot), frozen);
+    if (name === 'immersive') {
+      assert.equal(run('waveformInterval'), null);
+      assert.equal(run('coreSmooth.hue'), 194);
+    }
+    handlers.resize();
+    tick(5100);
+    assert.equal(queue.size, 0);
+    run('renderer.configure({animations_enabled:true})');
+    tick(9999);
+    tick(10016);
+    assert.ok(run('t') > 2 && run('t') < 2.1);
+  });
+
+  test(name + ' resumes without a time jump and integrates rotation across state changes', () => {
+    const { ctx, run, queue, tick } = animationPage(name);
+    run('renderer.start(); t = 99999');
+    tick(0);
+    tick(17);
+    const before = run(angle);
+    run('setState(STATE.THINKING)');
+    tick(34);
+    assert.ok(run('t') > 100000);
+    assert.ok(run(angle) > before && run(angle) - before < 0.025);
+    ctx.document.hidden = true;
+    run('renderer.visibilityChanged()');
+    assert.equal(queue.size, 0);
+    const paused = run('t');
+    ctx.document.hidden = false;
+    run('renderer.visibilityChanged()');
+    tick(3600000);
+    assert.equal(run('t'), paused);
+  });
+
+  test(name + ' reuses glows, honors DPI limits and reduces work on low quality', () => {
+    const { ctx, run, tick, calls } = animationPage(name);
+    run('renderer.configure({render_quality:"high"}); renderer.start()');
+    tick(0);
+    const gradients = calls.createRadialGradient;
+    const sprites = calls.drawImage;
+    const strokes = calls.stroke;
+    assert.equal(run('canvas.width'), 2 * ctx.innerWidth);
+    tick(17);
+    assert.ok(calls.createRadialGradient - gradients < 15);
+    run('renderer.configure({render_quality:"low"})');
+    const before = { ...calls };
+    tick(34);
+    assert.equal(run('canvas.width'), ctx.innerWidth);
+    assert.ok(calls.drawImage - before.drawImage < sprites);
+    if (name === 'immersive') {
+      assert.ok(calls.stroke - before.stroke < strokes);
+      assert.equal(run('hexLayer'), null);
+    }
+  });
+}
+
+test('animation clock maintains 60/45/30 fps pacing on a 60 Hz display', () => {
+  for (const [quality, fps] of [['high', 60], ['balanced', 45], ['low', 30]]) {
+    const { ctx, tick } = animationPage('pet');
+    let elapsed = 0, paints = 0;
+    const engine = ctx.JarvisRender.create({
+      resize() {}, draw(dt) { elapsed += dt; paints++; },
+    });
+    engine.configure({ render_quality: quality });
+    engine.start();
+    for (let i = 0; i <= 60; i++) tick(i * 1000 / 60);
+    assert.equal(paints, fps + 1);
+    assert.ok(Math.abs(elapsed - 60) < 0.001);
+  }
+});
+
+test('auto quality reacts to slow presentation, manual quality stays fixed', () => {
+  const { ctx, tick } = animationPage('immersive');
+  const engine = ctx.JarvisRender.create({ resize() {}, draw() {} });
+  engine.start();
+  for (let i = 0; i <= 30; i++) tick(50 * i);
+  assert.equal(engine.quality, 'low');
+  tick(1550);
+  assert.equal(ctx.document.body.dataset.quality, 'low');
+  for (let i = 1; i <= 90; i++) tick(1550 + i * 1000 / 30);
+  assert.equal(engine.quality, 'balanced');
+  engine.configure({ render_quality: 'high' });
+  for (let i = 0; i <= 30; i++) tick(5000 + 50 * i);
+  assert.equal(engine.quality, 'high');
+});
+
+test('particles follow the same path at 30 and 60 fps', () => {
+  const { ctx } = animationPage('pet');
+  const start = { x: 100, y: 120, vx: 0.16, vy: -0.2, life: 0, maxLife: 1 };
+  for (const state of ['idle', 'listening', 'thinking', 'speaking', 'waking']) {
+    const opts = { state, cx: 140, cy: 110, width: 280, height: 220, pet: true };
+    const fast = [{ ...start }], slow = [{ ...start }];
+    for (let i = 0; i < 60; i++) ctx.JarvisRender.stepParticles(fast, 1, opts);
+    for (let i = 0; i < 30; i++) ctx.JarvisRender.stepParticles(slow, 2, opts);
+    assert.deepEqual(fast, slow);
+  }
+});
+
+test('large displays cap canvas allocation even at high quality', () => {
+  const { ctx } = animationPage('immersive');
+  const canvas = {};
+  ctx.JarvisRender.fitCanvas(canvas, 3840, 2160, 'high');
+  assert.equal(canvas.width * canvas.height, 3840 * 2160);
+});
 
 function stream(text) {
   const bytes = new TextEncoder().encode(text);
@@ -474,3 +634,412 @@ for (const reason of ['mute', 'hide', 'clear', 'typing', 'disable', 'blur']) {
     assert.equal(recognizers.length, 1);
   });
 }
+
+for (const name of ['index', 'pet', 'immersive']) {
+  test(name + ' shows knowledge results without passing documents to speech', async () => {
+    const { ctx, byId } = page(name);
+    const spoken = [];
+    const bubble = Object.assign(element(), {childNodes: [], querySelector() { return null; }});
+    ctx.document.createTextNode = text => ({textContent: text});
+    ctx.createChatBubble = () => bubble;
+    ctx.setState = ctx.startTypewriter = ctx.finishTypewriter = ctx.refreshProfile =
+      ctx.removeEmptyState = ctx.cancelActiveChat = ctx.dismissToolApproval = () => {};
+    ctx.updateTypewriter = ctx.showPetText = text => { bubble.textContent = text; };
+    ctx.createChatRequestId = () => 'kb';
+    ctx.addMessage = () => ({querySelector: () => bubble});
+    ctx.speakText = text => spoken.push(text);
+    ctx.createStreamingSpeech = () => ({push: ctx.speakText, finish() {}});
+    ctx.fetch = async () => stream(
+      'event: meta\ndata: {"text_only":true}\n\nevent: text\ndata: {"text":"内部"}\n\n' +
+      'event: done\ndata: {"text":"内部文件"}\n\n');
+    if (name === 'index') {
+      byId('userInput').value = '/kb 文件';
+      await ctx.sendMessage();
+    } else {
+      await ctx.processUserInput('/kb 文件');
+    }
+    assert.equal(bubble.textContent, '内部文件');
+    assert.deepEqual(spoken, []);
+  });
+}
+
+test('agenda shortcuts preserve the draft and send only the chosen command', async () => {
+  const { ctx, input, callbacks } = webVoice();
+  const queries = [];
+  ctx.fetch = async (_, options) => {
+    queries.push(JSON.parse(options.body).message);
+    return stream('event: meta\ndata: {"text_only":true}\n\nevent: done\ndata: {"text":"日程"}\n\n');
+  };
+  input.value = '尚未发送的内容';
+  await ctx.sendQuick('/agenda');
+  await ctx.sendQuick('/brief');
+  assert.deepEqual(queries, ['/agenda', '/brief']);
+  assert.equal(input.value, '尚未发送的内容');
+  assert.deepEqual(callbacks, []);
+});
+
+test('proactive notices only poll while visible and idle, never using speech', async () => {
+  const {ctx} = page('index');
+  const calls = [], displayed = [];
+  ctx.speakText = () => assert.fail('private reminder must not be spoken');
+  ctx.fetch = async (path, opts) => {
+    calls.push([path, opts.method]);
+    return {ok:true, json:async () => ({notices:[{message:'每日总结'}]})};
+  };
+  ctx.document.hidden = true;
+  await ctx.jarvisProactive.poll(() => true, text => displayed.push(text));
+  ctx.document.hidden = false;
+  await ctx.jarvisProactive.poll(() => false, text => displayed.push(text));
+  await ctx.jarvisProactive.poll(() => true, text => displayed.push(text));
+  assert.deepEqual(calls, [['/api/proactive/check', 'POST']]);
+  assert.deepEqual(displayed, ['每日总结']);
+});
+
+test('vision preview waits for confirmation and keeps text and image requests separate', async () => {
+  const {ctx} = page('index');
+  const dialog = element(), nodes = new Map(), posts = [];
+  dialog.querySelector = selector => {
+    if (!nodes.has(selector)) nodes.set(selector, element());
+    return nodes.get(selector);
+  };
+  dialog.setAttribute = dialog.showModal = () => {};
+  ctx.document.createElement = () => dialog;
+  const find = dialog.querySelector;
+  find('img').removeAttribute = () => {};
+  find('#visionAnswer').scrollIntoView = () => {};
+  ctx.fetch = async (url, options) => {
+    assert.equal(options.headers['X-Jarvis-Vision'], '1');
+    if (url.endsWith('/inspect')) {
+      return {ok: true, json: async () => ({preview:'pixels', text:'sensitive', text_enabled:true,
+        width:110, height:90, vision_host:'model.example'})};
+    }
+    posts.push(JSON.parse(options.body));
+    return {ok:true, json: async () => ({answer:'answer'})};
+  };
+  ctx.jarvisVision.open();
+  dialog.ondrop({preventDefault() {}, dataTransfer:{files:[{size:10}]}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(find('#visionOCR').value, 'sensitive');
+  find('#visionOCR').value = 'edited';
+  find('#visionQuestion').value = '问题';
+  find('#visionQuestion').oninput();
+  find('#askText').onclick();
+  find('#visionBack').onclick();
+  assert.deepEqual(posts, []);
+  find('#askText').onclick();
+  await find('#visionSend').onclick();
+  assert.deepEqual(posts[0], {question:'问题',confirmed:true,text:'edited'});
+  find('#askImage').onclick();
+  assert.match(find('#visionConfirm p').textContent, /model.example/);
+  await find('#visionSend').onclick();
+  assert.deepEqual(posts[1], {question:'问题',confirmed:true,image:'pixels',host:'model.example'});
+  dialog.onclose();
+  assert.equal(ctx.jarvisVision.isOpen(), false);
+});
+
+test('mobile worker handles only public files and never replays API requests', async () => {
+  const handlers = {};
+  let shell, removed = [], fetches = [];
+  const origin = 'https://192.168.0.2:8801';
+  const ctx = vm.createContext({
+    URL,
+    self: {
+      location: { origin },
+      clients: { claim() {} },
+      addEventListener(name, fn) { handlers[name] = fn; },
+    },
+    caches: {
+      async open() {
+        return {
+          async addAll(files) { shell = Array.from(files); },
+          async match(req) { return new URL(req.url).pathname === '/' ? 'offline' : null; },
+        };
+      },
+      async keys() { return ['other-app', 'jarvis-mobile-old']; },
+      async delete(name) { removed.push(name); },
+    },
+    async fetch(req) { fetches.push(req.url); },
+  });
+  vm.runInContext(fs.readFileSync('jarvis/mobile_web/sw.js', 'utf8'), ctx);
+  let finished;
+  for (const stage of ['install', 'activate']) {
+    handlers[stage]({ waitUntil(job) { finished = job; } });
+    await finished;
+  }
+  assert.deepEqual(shell.sort(), ['/', '/chat-client.js', '/icon-192.png', '/icon-512.png',
+    '/manifest.webmanifest', '/mobile.css', '/mobile.js']);
+  assert.deepEqual(removed, ['jarvis-mobile-old']);
+  function intercept(path, method = 'GET') {
+    let result;
+    handlers.fetch({
+      request: { method, url: new URL(path, origin).href },
+      respondWith(job) { result = job; },
+    });
+    return result;
+  }
+  assert.equal(await intercept('/'), 'offline');
+  for (const path of ['/api/session', '/api/query', '/?text=private', 'https://example.org/']) {
+    assert.equal(intercept(path), undefined);
+  }
+  assert.equal(intercept('/', 'POST'), undefined);
+  assert.equal(intercept('/api/query', 'POST'), undefined);
+  assert.deepEqual(fetches, []);
+});
+
+test('plan editor submits only the edited steps, keeps chat draft and stays silent', async () => {
+  const {ctx, input, callbacks} = webVoice();
+  let opened = false;
+  const dialog = ctx.document.getElementById('planDialog');
+  dialog.showModal = () => { opened = true; };
+  dialog.close = () => { opened = false; };
+  const editor = ctx.document.getElementById('planSteps');
+  const requests = [];
+  const bubble = element();
+  ctx.addMessage = () => ({querySelector: () => bubble});
+  ctx.fetch = async (_, options) => {
+    requests.push(JSON.parse(options.body).message);
+    return stream('event: meta\ndata: {"text_only":true}\n\nevent: status\ndata: {"state":"planning"}\n\n' +
+      'event: status\ndata: {"state":"aggregating"}\n\nevent: done\ndata: {"text":"汇总完成"}\n\n');
+  };
+  input.value = '聊天草稿';
+  ctx.openPlan();
+  assert.equal(opened, true);
+  editor.value = '  ';
+  await ctx.runPlan();
+  assert.equal(requests.length, 0);
+  editor.value = '昨日总结\n明天的简报';
+  await ctx.runPlan();
+  assert.equal(opened, false);
+  assert.deepEqual(requests, ['/plan 昨日总结\n明天的简报']);
+  assert.equal(input.value, '聊天草稿');
+  assert.equal(bubble.textContent, '汇总完成');
+  assert.deepEqual(callbacks, []);
+});
+
+// Answers reminder requests like the server and records what was asked.
+function reminderServer(ctx, answers = {}) {
+  const calls = [];
+  ctx.fetch = async (path, options = {}) => {
+    const method = options.method || 'GET';
+    calls.push([method, path, options.body ? JSON.parse(options.body) : null]);
+    const answer = answers[method + ' ' + path] ?? {};
+    return { ok: !answer.message, json: async () => answer };
+  };
+  return calls;
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('hidden windows leave reminders to the desktop app, a background tab offers to help', async () => {
+  for (const name of ['pet', 'immersive', 'index']) {
+    const { ctx } = page(name);
+    const calls = reminderServer(ctx);
+    ctx.document.hidden = true;
+    await vm.runInContext('checkReminders()', ctx);
+    assert.deepEqual(calls, name === 'index' ? [['POST', '/api/reminders/check', { visible: false }]] : []);
+    ctx.document.hidden = false;
+    await vm.runInContext('checkReminders()', ctx);
+    assert.deepEqual(calls.at(-1), ['POST', '/api/reminders/check', { visible: true }]);
+  }
+});
+
+test('a due reminder stays on every view until it is answered', async () => {
+  for (const [name, stack] of [['pet', 'petNotifStack'], ['immersive', 'notifStack'], ['index', 'noticeStack']]) {
+    const { ctx, byId } = page(name);
+    const calls = reminderServer(ctx, {
+      'POST /api/reminders/check': { reminders: [{ id: 'r1', message: '开会', text: '提醒：开会' }] },
+    });
+    ctx.speakText = ctx.playChime = ctx.updateNotifBadge = () => {};
+    await vm.runInContext('checkReminders()', ctx);
+    const find = node => node.className === 'reminder-notice' ? node : node.children.map(find).find(Boolean);
+    const [text, later, done] = find(byId(stack)).children;
+    assert.equal(text.textContent, '提醒：开会', name);
+    assert.deepEqual([later.textContent, done.textContent], ['10 分钟后', '知道了']);
+    await later.onclick();
+    assert.deepEqual(calls.at(-1), ['POST', '/api/reminders', { message: '开会', delay_minutes: 10 }], name);
+  }
+});
+
+test('passing messages never push out a reminder that waits for an answer', () => {
+  for (const [name, show, stack] of [['pet', 'showPetNotification', 'petNotifStack'], ['immersive', 'showNotification', 'notifStack']]) {
+    const { ctx, byId } = page(name);
+    const reminder = element();
+    ctx[show](reminder);
+    for (let i = 0; i < 8; i++) ctx[show]('状态 ' + i);
+    const items = byId(stack).children;
+    assert.equal(items[0].children[0], reminder, name);
+    assert.equal(items.at(-1).textContent, '状态 7', name);
+    assert.ok(items.length <= 5, name);
+  }
+});
+
+test('a reminder that could not be postponed remains visible and can be retried', async () => {
+  const { ctx } = page('index');
+  reminderServer(ctx, { 'POST /api/reminders': { message: '数据库忙。' } });
+  let closed = 0;
+  const [text, later, done] = ctx.jarvisReminders.notice({ message: '喝水', text: '提醒：喝水' }, () => closed++).children;
+  await later.onclick();
+  assert.equal(closed, 0);
+  assert.equal(later.disabled, false);
+  assert.match(text.textContent, /没有推迟成功/);
+  const calls = reminderServer(ctx);
+  done.onclick();
+  assert.deepEqual([closed, calls], [1, []]);
+});
+
+test('immersive view speaks a reminder only when nothing else is going on', async () => {
+  for (const [state, expected] of [['IDLE', ['提醒：开会']], ['LISTENING', []]]) {
+    const { ctx } = page('immersive');
+    const spoken = [];
+    ctx.speakText = text => spoken.push(text);
+    ctx.setState = () => {};
+    reminderServer(ctx, { 'POST /api/reminders/check': { reminders: [{ id: 'r1', message: '开会', text: '提醒：开会' }] } });
+    vm.runInContext('currentState = STATE.' + state, ctx);
+    await vm.runInContext('checkReminders()', ctx);
+    assert.deepEqual(spoken, expected);
+  }
+});
+
+test('reminder panel adds an item and asks twice before cancelling one', async () => {
+  const { ctx } = page('index');
+  const saved = { id: 'a/b', message: '周会', when: '明天 09:00', repeat: 'weekly', repeat_label: '每周四' };
+  const calls = reminderServer(ctx, {
+    'GET /api/reminders': { reminders: [saved], recent: [{ message: '<b>吃药</b>', when: '今天 08:00' }] },
+    'POST /api/reminders': { when: '明天 09:00' },
+  });
+  const nodes = new Map();
+  const dialog = Object.assign(element(), {
+    showModal() { this.shown = true; }, close() { this.shown = false; },
+    querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, element());
+      return nodes.get(selector);
+    },
+  });
+  const create = ctx.document.createElement;
+  ctx.document.createElement = tag => tag === 'dialog' ? dialog : create(tag);
+  const find = selector => dialog.querySelector(selector);
+
+  ctx.jarvisReminders.open();
+  await settle();
+  assert.ok(dialog.shown);
+  assert.match(find('#reminderAt').value, /^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
+  const [copy, cancel] = find('#reminderList').children[0].children;
+  assert.deepEqual(copy.children.map(node => node.textContent), ['周会', '明天 09:00 · 每周四']);
+  assert.equal(find('#reminderRecent').children[0].children[0].children[0].textContent, '<b>吃药</b>');
+
+  Object.assign(find('#reminderMessage'), { value: '交报告' });
+  Object.assign(find('#reminderAt'), { value: '2030-01-02T09:00' });
+  Object.assign(find('#reminderRepeat'), { value: 'monthly' });
+  find('form').onsubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(calls[1], ['POST', '/api/reminders', { message: '交报告', at: '2030-01-02T09:00', repeat: 'monthly' }]);
+  assert.equal(find('#reminderStatus').textContent, '已添加，明天 09:00 提醒');
+  assert.equal(find('#reminderMessage').value, '');
+
+  cancel.onclick();
+  await settle();
+  assert.equal(cancel.textContent, '停止重复');
+  assert.ok(calls.every(([method]) => method !== 'DELETE'));
+  cancel.onclick();
+  await settle();
+  assert.deepEqual(calls.at(-2), ['DELETE', '/api/reminders/a%2Fb', null]);
+});
+
+test('web stop button ends the reply on both sides and keeps what was already written', async () => {
+  const { ctx, input, callbacks } = webVoice();
+  const bubble = element(), button = ctx.document.getElementById('sendBtn');
+  const cancelled = [];
+  let sent;
+  ctx.addMessage = () => ({ querySelector: () => bubble });
+  ctx.fetch = async (path, options) => {
+    if (path !== '/api/chat') {
+      cancelled.push([options.method, path]);
+      return { ok: true };
+    }
+    sent = JSON.parse(options.body);
+    const encoder = new TextEncoder();
+    return { ok: true, body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: text\ndata: {"text":"第一段"}\n\n'));
+        options.signal.addEventListener('abort', () => controller.error(options.signal.reason));
+      },
+    }) };
+  };
+  input.value = '讲个故事';
+  const reply = ctx.sendMessage();
+  await settle();
+  assert.equal(button.textContent, '停止');
+  assert.equal(bubble.textContent, '第一段');
+  ctx.stopReply();
+  await reply;
+  assert.ok(sent.request_id);
+  assert.deepEqual(cancelled, [['POST', '/api/chat/' + sent.request_id + '/cancel?conversation_id=default']]);
+  assert.equal(bubble.textContent, '第一段（已停止）');
+  assert.equal(button.textContent, '发送');
+  assert.deepEqual(callbacks, []);
+  ctx.stopReply();
+  assert.equal(cancelled.length, 1);
+});
+
+test('web shows the previous conversation unless the user already started a new one', async () => {
+  for (const [started, expected] of [[false, [['user', '你好'], ['jarvis', '在的']]], [true, []]]) {
+    const { ctx } = page('index');
+    const shown = [];
+    ctx.document.getElementById('messages').querySelector = () => started ? null : element();
+    ctx.addMessage = (role, text) => shown.push([role, text]);
+    ctx.removeEmptyState = () => {};
+    ctx.fetch = async () => ({ ok: true, json: async () => ({
+      turns: [{ role: 'user', content: '你好' }, { role: 'assistant', content: '在的' }],
+    }) });
+    await ctx.restoreHistory();
+    assert.deepEqual(shown, expected);
+  }
+});
+
+test('web lookup shows its progress and links only to ordinary web addresses', async () => {
+  const { ctx, input } = webVoice();
+  const bubble = element(), progress = [];
+  Object.defineProperty(bubble, 'textContent', {
+    get() { return this.text; }, set(text) { this.text = text; progress.push(text); },
+  });
+  ctx.addMessage = () => ({ querySelector: () => bubble });
+  ctx.fetch = async () => stream(
+    'event: status\ndata: {"state":"tool:web_lookup"}\n\nevent: status\ndata: {"state":"tool:new_tool"}\n\n' +
+    'event: text\ndata: {"text":"晴"}\n\n' +
+    'event: sources\ndata: {"sources":[{"title":"天气网","url":"https://weather.example/today"},' +
+    '{"title":"点我","url":"javascript:alert(1)"},{"title":"文件","url":"file:///C:/a.txt"},{"url":"http://b.example"}]}\n\n' +
+    'event: done\ndata: {"text":"晴"}\n\n');
+  input.value = '今天天气';
+  await ctx.sendMessage();
+  assert.deepEqual(progress, ['正在联网查询…', '正在执行 new_tool…', '晴', '晴']);
+  assert.deepEqual(bubble.children[0].children.map(link => [link.href, link.textContent, link.rel]), [
+    ['https://weather.example/today', '天气网', 'noopener noreferrer'],
+    ['http://b.example', 'http://b.example', 'noopener noreferrer'],
+  ]);
+});
+
+test('immersive status panel shows measured values and admits what it does not know', async () => {
+  const { ctx, byId } = page('immersive');
+  const read = () => ['metricCpu', 'metricMemory', 'metricModel', 'metricVoice'].map(id =>
+    byId(id).textContent + (byId(id).classList.contains('warn') ? ' !' : ''));
+  const answer = data => { ctx.fetch = async () => ({ ok: true, json: async () => data }); };
+  answer({ cpu: 12, memory: 93, model: 'deepseek-v4-pro', voice: 'local' });
+  await ctx.updateSystemStatus();
+  assert.deepEqual(read(), ['12%', '93% !', 'deepseek-v4-pro', 'LOCAL']);
+  answer({ model: '', voice: 'none' });
+  await ctx.updateSystemStatus();
+  assert.deepEqual(read(), ['--', '--', 'NO API KEY !', 'UNAVAILABLE !']);
+  ctx.fetch = async () => { throw new Error('offline'); };
+  await ctx.updateSystemStatus();
+  assert.deepEqual(read(), ['--', '--', '--', '--']);
+});
+
+test('pet chimes on the full hour in the daytime only, and never when muted or busy', () => {
+  const { ctx } = page('pet');
+  const allowed = (hour, minute, setup = '') =>
+    vm.runInContext(`voiceEnabled = true; currentState = STATE.IDLE; ${setup}; chimeAllowed(new Date(2030, 0, 2, ${hour}, ${minute}))`, ctx);
+  assert.deepEqual([7, 8, 21, 22, 0].map(hour => allowed(hour, 0)), [false, true, true, false, false]);
+  assert.equal(allowed(10, 7), false);
+  assert.equal(allowed(10, 0, 'voiceEnabled = false'), false);
+  assert.equal(allowed(10, 0, 'currentState = STATE.LISTENING'), false);
+});

@@ -465,7 +465,7 @@
     box-shadow: 0 0 24px rgba(0,212,255,.08);
   }
 
-  .scanlines { opacity: .45; mix-blend-mode: screen; }
+  .scanlines { opacity: .45; }
   .vignette { background: radial-gradient(ellipse at 50% 46%, transparent 40%, rgba(0,3,10,.82) 100%); }
 
   .boot-screen {
@@ -547,7 +547,8 @@
   .panel-heading i { margin-left: auto; font: 7px/1 Consolas, monospace; color: var(--success); letter-spacing: 1px; }
   .metric-row { display: grid; grid-template-columns: 1fr auto; align-items: center; margin: 9px 0; font: 8px/1.2 Consolas, monospace; letter-spacing: 1.2px; }
   .metric-row span { opacity: .38; }
-  .metric-row b { color: var(--success); font-weight: 400; font-size: 7px; }
+  .metric-row b { color: var(--success); font-weight: 400; font-size: 9px; text-transform: uppercase; }
+  .metric-row b.warn { color: var(--warn); }
   .metric-row::after { content: ''; grid-column: 1/-1; height: 1px; margin-top: 7px; background: linear-gradient(90deg, rgba(70,220,255,.12), transparent); }
   .signal-graph { height: 36px; display: flex; align-items: end; gap: 4px; margin-top: 13px; padding-top: 5px; border-top: 1px solid rgba(70,220,255,.06); }
   .signal-graph i { flex: 1; height: 25%; background: linear-gradient(to top, rgba(68,220,255,.15), rgba(104,236,255,.72)); box-shadow: 0 0 6px rgba(0,212,255,.14); animation: signal 2.2s ease-in-out infinite alternate; }
@@ -589,9 +590,8 @@
     position:fixed; z-index:13; top:119px; right:30px; bottom:104px;
     width:clamp(350px,29vw,465px); pointer-events:auto;
     border:1px solid var(--panel-edge);
-    background:linear-gradient(145deg,rgba(5,20,35,.82),rgba(2,9,19,.55));
+    background:linear-gradient(145deg,rgba(5,20,35,.95),rgba(2,9,19,.88));
     box-shadow:inset 0 0 45px rgba(10,105,145,.04),0 22px 65px rgba(0,0,0,.24);
-    backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px);
     clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px));
   }
   .conversation-shell::before { content:''; position:absolute; z-index:2; left:0; top:0; width:45%; height:1px; background:linear-gradient(90deg,var(--cyan),transparent); }
@@ -600,7 +600,6 @@
   .conversation-head div { display:flex; gap:9px; align-items:center; }
   .conversation-head span { font-size:8px; color:var(--violet); }
   .conversation-head strong { font-size:9px; letter-spacing:2px; font-weight:500; color:var(--cyan-hot); }
-  .conversation-head i { font-size:7px; letter-spacing:1px; color:var(--success); }
   .conversation-foot { bottom:0; height:31px; border-top:1px solid rgba(75,222,255,.08); font-size:7px; letter-spacing:1px; opacity:.35; }
   .chat-container { position:absolute; inset:58px 11px 38px; width:auto; transform:none; overflow-y:auto; padding:0 5px; }
   .chat-container::-webkit-scrollbar { display:block; width:2px; }
@@ -633,6 +632,9 @@
     .notification-stack { right:390px; }
     .brand-lockup small,.security-level span { display:none; }
   }
+  @media (max-height: 800px) {
+    .memory-orbit { top:52%; transform:translate(-50%,-50%) scale(.72); }
+  }
   @media (max-height: 700px) {
     .command-panel { display:none; }
     .side-rail { bottom:92px; }
@@ -643,9 +645,13 @@
     .signal-graph i,.memory-orbit::before,.memory-orbit::after,.target-reticle,.target-reticle::before,.target-reticle::after { animation:none !important; }
   }
   body.animations-off *, body.animations-off *::before, body.animations-off *::after { animation:none !important; transition:none !important; }
+  body[data-quality="low"] .action-area,
+  body[data-quality="low"] .action-btn { backdrop-filter:none; -webkit-backdrop-filter:none; }
+  body[data-quality="low"] .conversation-shell { background:#04101def; }
+  body[data-quality="low"]::before, body[data-quality="low"] .interface-grid { display:none; }
   .settings-overlay { position:fixed; z-index:80; inset:0; display:grid; place-items:center; background:rgba(0,4,10,.72); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); opacity:0; pointer-events:none; transition:opacity .2s ease; }
   .settings-overlay.visible { opacity:1; pointer-events:auto; }
-  .settings-panel { width:min(520px,calc(100vw - 40px)); padding:22px; border:1px solid rgba(91,226,255,.28); background:linear-gradient(145deg,rgba(5,24,40,.98),rgba(2,9,18,.98)); box-shadow:0 0 80px rgba(0,174,255,.14),inset 0 0 40px rgba(73,220,255,.03); clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px); }
+  .settings-panel { max-height: calc(100vh - 40px); overflow: auto; width:min(520px,calc(100vw - 40px)); padding:22px; border:1px solid rgba(91,226,255,.28); background:linear-gradient(145deg,rgba(5,24,40,.98),rgba(2,9,18,.98)); box-shadow:0 0 80px rgba(0,174,255,.14),inset 0 0 40px rgba(73,220,255,.03); clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px); }
   .settings-head { display:flex; align-items:center; justify-content:space-between; padding-bottom:14px; margin-bottom:14px; border-bottom:1px solid rgba(91,226,255,.12); font:10px/1 Consolas,monospace; letter-spacing:2px; color:var(--cyan-hot); }
   .settings-close { border:0; background:none; color:var(--cyan); cursor:pointer; font-size:18px; }
   .settings-row { min-height:42px; display:flex; align-items:center; justify-content:space-between; gap:20px; border-bottom:1px solid rgba(91,226,255,.06); color:rgba(205,242,250,.76); font:11px/1.4 'Segoe UI','Microsoft YaHei',sans-serif; }
@@ -667,6 +673,9 @@
   .approval-actions button { cursor:pointer; padding:8px 15px; border:1px solid rgba(91,226,255,.2); color:var(--cyan); background:rgba(8,40,56,.5); font:9px Consolas,monospace; letter-spacing:1px; }
   .approval-actions .approve { color:#07131a; border-color:var(--cyan); background:var(--cyan); }
 </style>
+<link rel="stylesheet" href="/static/proactive.css">
+<link rel="stylesheet" href="/static/reminders.css">
+<link rel="stylesheet" href="/static/vision.css">
 </head>
 <body>
 
@@ -711,7 +720,7 @@
     </div>
   </div>
   <div class="top-rail-center"><i></i><span>NEURAL INTERFACE</span><i></i></div>
-  <div class="security-level"><span>LOCAL SYSTEM</span><strong>SECURE // 01</strong></div>
+  <div class="security-level"><span>LOCAL SYSTEM</span><strong>VERSION {{version}}</strong></div>
 </header>
 
 <div class="hud hud-time">
@@ -722,15 +731,17 @@
 <div class="hud hud-status">
   <div><span class="dot"></span> CORE ONLINE</div>
   <button class="voice-btn" id="voiceBtn" onclick="toggleVoice()">VOICE</button>
+  <button class="voice-btn" title="视觉助手" onclick="stopListening(); jarvisVision.open()">VISION</button>
   <button class="voice-btn" onclick="openSettings()">CONFIG</button>
 </div>
 
 <aside class="side-rail left-rail">
   <section class="tech-panel system-panel">
     <div class="panel-heading"><span>01</span><strong>SYSTEM CORE</strong><i>ACTIVE</i></div>
-    <div class="metric-row"><span>PROCESSOR</span><b>OPTIMAL</b></div>
-    <div class="metric-row"><span>NEURAL LINK</span><b>STABLE</b></div>
-    <div class="metric-row"><span>VOICE ENGINE</span><b>READY</b></div>
+    <div class="metric-row"><span>PROCESSOR</span><b id="metricCpu">--</b></div>
+    <div class="metric-row"><span>MEMORY</span><b id="metricMemory">--</b></div>
+    <div class="metric-row"><span>NEURAL LINK</span><b id="metricModel">--</b></div>
+    <div class="metric-row"><span>VOICE ENGINE</span><b id="metricVoice">--</b></div>
     <div class="signal-graph" aria-hidden="true">
       <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
     </div>
@@ -760,7 +771,6 @@
 <section class="conversation-shell">
   <div class="conversation-head">
     <div><span>04</span><strong>COMMUNICATION LOG</strong></div>
-    <i>ENCRYPTED</i>
   </div>
   <div class="chat-container" id="chatContainer">
     <div class="chat-msg jarvis" id="initialGreeting">系统已就绪。随时听候您的吩咐。</div>
@@ -819,6 +829,7 @@
     <label class="settings-row"><span>本地语音播报</span><input type="checkbox" id="settingVoice"></label>
     <label class="settings-row"><span>界面动态效果</span><input type="checkbox" id="settingAnimations"></label>
     <label class="settings-row"><span>渲染质量</span><select id="settingQuality"><option value="auto">AUTO</option><option value="high">HIGH</option><option value="balanced">BALANCED</option><option value="low">LOW</option></select></label>
+    <div class="settings-actions"><button onclick="jarvisReminders.open()">提醒</button><button onclick="jarvisProactive.open()">主动管家</button></div>
     <div class="diagnostic-list" id="diagnosticList">诊断信息加载中...</div>
     <div class="settings-actions"><button onclick="refreshDiagnostics()">RUN CHECK</button><button onclick="saveSettings()">APPLY</button></div>
   </section>
@@ -834,6 +845,10 @@
 </div>
 
 <script src="/static/chat-client.js"></script>
+<script src="/static/vision.js"></script>
+<script src="/static/proactive.js"></script>
+<script src="/static/reminders.js"></script>
+<script src="/static/render-engine.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>
 // ============================================================
@@ -848,12 +863,8 @@ let W, H, cx, cy;
 const STATE = { IDLE: 'idle', LISTENING: 'listening', THINKING: 'thinking', SPEAKING: 'speaking' };
 let currentState = STATE.IDLE;
 let t = 0;
-let globalAlpha = 1;
-let renderQuality = 'auto';
-let effectiveRenderQuality = 'high';
-let animationsEnabled = true;
-let lastRenderAt = 0;
-let renderFrameSamples = [];
+let coreAngle = 0;
+const renderer = JarvisRender.create({ draw: render, resize });
 
 // ── Particles ──────────────────────────────
 const MAX_PARTICLES = 260;
@@ -878,28 +889,30 @@ function spawnParticle(forceBright) {
 
 function initParticles() {
   particles = [];
-  const count = effectiveRenderQuality === 'low' ? 90 : effectiveRenderQuality === 'balanced' ? 170 : MAX_PARTICLES;
+  const count = renderer.quality === 'low' ? 90 : renderer.quality === 'balanced' ? 170 : MAX_PARTICLES;
   for (let i = 0; i < count; i++) {
     const p = spawnParticle(false);
-    p.life = Math.random();
+    p.life = Math.random() * p.maxLife;
     particles.push(p);
   }
 }
 
-// ── Resize ─────────────────────────────────
+// ── Resize (HiDPI-aware: render at device pixel ratio for crisp output) ──
+let canvasDpr = 1;
+
 function resize() {
-  W = canvas.width = window.innerWidth;
-  H = canvas.height = window.innerHeight;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvasDpr = JarvisRender.fitCanvas(canvas, W, H, renderer.quality);
   const stage = document.querySelector('.core-stage');
   const bounds = stage ? stage.getBoundingClientRect() : null;
   cx = bounds && bounds.width ? bounds.left + bounds.width / 2 : W / 2;
   cy = bounds && bounds.height ? bounds.top + bounds.height / 2 : H / 2;
-}
-
-window.addEventListener('resize', () => {
-  resize();
+  hexLayer = null;
+  spaceDust = null;
   initParticles();
-});
+  initEnergyMotes();
+}
 
 // ── Energy Motes (floating light particles, organic drift) ──
 const MAX_MOTES = 75;
@@ -907,11 +920,11 @@ let energyMotes = [];
 
 function initEnergyMotes() {
   energyMotes = [];
-  for (let i = 0; i < MAX_MOTES; i++) {
+  const count = renderer.quality === 'low' ? 20 : MAX_MOTES;
+  for (let i = 0; i < count; i++) {
     energyMotes.push({
-      x: Math.random() * 2500,
-      y: Math.random() * 2000,
-      baseX: Math.random() * 2500,
+      y: Math.random() * H,
+      baseX: Math.random() * W,
       size: 0.4 + Math.random() * 1.6,
       alpha: 0.02 + Math.random() * 0.07,
       hue: 188 + Math.random() * 24,
@@ -923,35 +936,25 @@ function initEnergyMotes() {
   }
 }
 
-function drawEnergyMotes() {
+function drawEnergyMotes(dt) {
   const active = currentState !== STATE.IDLE;
   const alphaMul = active ? 2.8 : 1;
   const sizeMul = active ? 1.6 : 1;
   for (let i = 0; i < energyMotes.length; i++) {
     const m = energyMotes[i];
-    m.y -= m.speed;
-    m.baseX += Math.sin(t * 0.003 + m.phase) * 0.2;
-    m.x = m.baseX + Math.sin(t * m.driftFreq + m.phase) * m.driftAmp;
-    // During conversation, some motes orbit the core
+    m.y -= m.speed * dt;
+    m.baseX += Math.sin(t * 0.003 + m.phase) * 0.2 * dt;
+    if (m.y < -30) { m.y = H + 30; m.baseX = Math.random() * W; }
+    let x = m.baseX + Math.sin(t * m.driftFreq + m.phase) * m.driftAmp;
+    let y = m.y;
+    // Keep the resting position independent of the active orbit.
     if (active && i < 20) {
       const orbitAngle = t * 0.008 + i * Math.PI * 2 / 20;
       const orbitR = 80 + i * 6 + Math.sin(t * 0.02 + i) * 20;
-      m.x = cx + Math.cos(orbitAngle) * orbitR;
-      m.y = cy + Math.sin(orbitAngle) * orbitR;
+      x = cx + Math.cos(orbitAngle) * orbitR;
+      y = cy + Math.sin(orbitAngle) * orbitR;
     }
-    if (m.y < -30) { m.y = H + 30; m.baseX = Math.random() * W; m.x = m.baseX; }
-    if (m.y > H + 30) { m.y = -30; m.baseX = Math.random() * W; m.x = m.baseX; }
-
-    const a = m.alpha * alphaMul * globalAlpha;
-    const r = m.size * sizeMul;
-    const grad = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, r * 2.5);
-    grad.addColorStop(0, `hsla(${m.hue}, 90%, 75%, ${a})`);
-    grad.addColorStop(0.5, `hsla(${m.hue}, 80%, 55%, ${a * 0.3})`);
-    grad.addColorStop(1, `hsla(${m.hue}, 70%, 50%, 0)`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, r * 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    JarvisRender.drawGlow(ctx, m.hue, x, y, m.size * sizeMul * 2.5, m.alpha * alphaMul);
   }
 }
 
@@ -976,8 +979,8 @@ function drawSpaceDust() {
     spaceDust = [];
     for (let i = 0; i < 260; i++) {
       spaceDust.push({
-        x: Math.random() * 3000,
-        y: Math.random() * 2000,
+        x: Math.random() * W,
+        y: Math.random() * H,
         size: 0.15 + Math.random() * 0.55,
         alpha: 0.015 + Math.random() * 0.07,
         twinkle: Math.random() * Math.PI * 2,
@@ -996,29 +999,41 @@ function drawSpaceDust() {
   }
 }
 
-function drawHexGrid() {
-  ctx.strokeStyle = 'rgba(0,180,220,0.015)';
-  ctx.lineWidth = 0.4;
-  const hexSize = 32;
-  const hexW = hexSize * Math.sqrt(3);
-  const hexH = hexSize * 2;
-  for (let row = -1; row < H / (hexH * 0.75) + 2; row++) {
-    for (let col = -1; col < W / hexW + 2; col++) {
-      const ox = (row % 2 === 0) ? 0 : hexW / 2;
-      const x = col * hexW + ox;
-      const y = row * hexH * 0.75;
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = Math.PI / 3 * i - Math.PI / 6;
-        const hx = x + hexSize * Math.cos(a);
-        const hy = y + hexSize * Math.sin(a);
-        if (i === 0) ctx.moveTo(hx, hy);
-        else ctx.lineTo(hx, hy);
+// Static layer: the hex grid is rasterized once per resize / DPI change and
+// blitted each frame instead of re-stroking hundreds of paths per frame.
+let hexLayer = null;
+
+function drawHexLayer() {
+  if (!hexLayer) {
+    hexLayer = document.createElement('canvas');
+    hexLayer.width = Math.max(1, Math.round(W * canvasDpr));
+    hexLayer.height = Math.max(1, Math.round(H * canvasDpr));
+    const layer = hexLayer.getContext('2d');
+    layer.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
+    layer.strokeStyle = 'rgba(0,180,220,0.015)';
+    layer.lineWidth = 0.4;
+    const hexSize = 32;
+    const hexW = hexSize * Math.sqrt(3);
+    const hexH = hexSize * 2;
+    for (let row = -1; row < H / (hexH * 0.75) + 2; row++) {
+      for (let col = -1; col < W / hexW + 2; col++) {
+        const ox = (row % 2 === 0) ? 0 : hexW / 2;
+        const x = col * hexW + ox;
+        const y = row * hexH * 0.75;
+        layer.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = Math.PI / 3 * i - Math.PI / 6;
+          const hx = x + hexSize * Math.cos(a);
+          const hy = y + hexSize * Math.sin(a);
+          if (i === 0) layer.moveTo(hx, hy);
+          else layer.lineTo(hx, hy);
+        }
+        layer.closePath();
+        layer.stroke();
       }
-      ctx.closePath();
-      ctx.stroke();
     }
   }
+  ctx.drawImage(hexLayer, 0, 0, W, H);
 }
 
 // ── Volumetric 3D neural core ───────────────────────────────
@@ -1068,7 +1083,7 @@ function initCoreMesh() {
 initCoreMesh();
 
 window.addEventListener('pointermove', (event) => {
-  if (!W || !H) return;
+  if (!renderer.animated || !W || !H) return;
   coreParallaxTargetX = (event.clientY / H - 0.5) * 0.32;
   coreParallaxTargetY = (event.clientX / W - 0.5) * 0.5;
 });
@@ -1107,49 +1122,43 @@ function projectCorePoint(point, radius) {
   };
 }
 
-function drawCoreGrid(radius, ax, ay, hue, frontPass, energy) {
-  const depthBuckets = [[], [], []];
-  const addLine = (points) => {
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1], b = points[i];
-      const z = (a.z + b.z) * 0.5;
-      if ((frontPass && z >= -0.02) || (!frontPass && z < -0.02)) {
-        const depth = (z + 1) * 0.5;
-        depthBuckets[Math.min(2, Math.max(0, Math.floor(depth * 3)))].push({ a, b });
-      }
-    }
-  };
-
+// Build unit-sphere coordinates once. Project each grid segment once per
+// frame and group it by depth for the two passes around the glass shell.
+function makeCoreGrid() {
+  const lines = [];
+  const point = (phi, theta) => ({
+    x: Math.cos(phi) * Math.cos(theta),
+    y: Math.sin(phi),
+    z: Math.cos(phi) * Math.sin(theta),
+  });
   for (let lat = -60; lat <= 60; lat += 30) {
-    const phi = lat * Math.PI / 180;
-    const points = [];
-    for (let i = 0; i <= 72; i++) {
-      const theta = i / 72 * Math.PI * 2;
-      const raw = {
-        x: Math.cos(phi) * Math.cos(theta),
-        y: Math.sin(phi),
-        z: Math.cos(phi) * Math.sin(theta),
-      };
-      points.push(projectCorePoint(rotateCorePoint(raw, ax, ay), radius));
-    }
-    addLine(points);
+    lines.push(Array.from({ length: 73 }, (_, i) => point(lat * Math.PI / 180, i * Math.PI / 36)));
   }
-
   for (let lon = 0; lon < 360; lon += 30) {
-    const theta = lon * Math.PI / 180;
-    const points = [];
-    for (let i = 0; i <= 48; i++) {
-      const phi = -Math.PI / 2 + i / 48 * Math.PI;
-      const raw = {
-        x: Math.cos(phi) * Math.cos(theta),
-        y: Math.sin(phi),
-        z: Math.cos(phi) * Math.sin(theta),
-      };
-      points.push(projectCorePoint(rotateCorePoint(raw, ax, ay), radius));
-    }
-    addLine(points);
+    lines.push(Array.from({ length: 49 }, (_, i) => point(i * Math.PI / 48 - Math.PI / 2, lon * Math.PI / 180)));
   }
+  return lines;
+}
 
+const coreGrid = makeCoreGrid();
+function projectCoreGrid(radius, ax, ay) {
+  const front = [[], [], []], back = [[], [], []];
+  for (const line of coreGrid) {
+    let a;
+    for (const vertex of line) {
+      const b = projectCorePoint(rotateCorePoint(vertex, ax, ay), radius);
+      if (a) {
+        const z = (a.z + b.z) * 0.5;
+        const buckets = z >= -0.02 ? front : back;
+        buckets[Math.min(2, Math.max(0, Math.floor((z + 1) * 1.5)))].push(a, b);
+      }
+      a = b;
+    }
+  }
+  return { front, back };
+}
+
+function drawCoreGrid(depthBuckets, hue, frontPass, energy) {
   ctx.save();
   ctx.lineWidth = frontPass ? 0.72 : 0.42;
   for (let bucketIndex = 0; bucketIndex < depthBuckets.length; bucketIndex++) {
@@ -1161,9 +1170,9 @@ function drawCoreGrid(radius, ax, ay, hue, frontPass, energy) {
       : 0.025 * energy;
     ctx.strokeStyle = `hsla(${hue + depth * 16}, 92%, 72%, ${alpha})`;
     ctx.beginPath();
-    for (const segment of bucket) {
-      ctx.moveTo(segment.a.x, segment.a.y);
-      ctx.lineTo(segment.b.x, segment.b.y);
+    for (let j = 0; j < bucket.length; j += 2) {
+      ctx.moveTo(bucket[j].x, bucket[j].y);
+      ctx.lineTo(bucket[j + 1].x, bucket[j + 1].y);
     }
     ctx.stroke();
   }
@@ -1191,9 +1200,7 @@ function drawCoreMesh(projected, hue, frontPass, energy) {
       if (point.z < 0.02) continue;
       const pulse = 0.65 + Math.sin(t * 0.035 + i * 1.7) * 0.35;
       const nodeRadius = (0.75 + point.z * 1.25) * point.scale;
-      ctx.fillStyle = `hsla(${hue + 24}, 100%, 84%, ${(0.18 + point.z * 0.32) * pulse * energy})`;
-      ctx.shadowColor = `hsla(${hue + 12}, 100%, 65%, .55)`;
-      ctx.shadowBlur = 5;
+      ctx.fillStyle = `hsla(${hue + 24}, 100%, 86%, ${(0.26 + point.z * 0.36) * pulse * energy})`;
       ctx.beginPath();
       ctx.arc(point.x, point.y, nodeRadius, 0, Math.PI * 2);
       ctx.fill();
@@ -1207,8 +1214,7 @@ function drawCoreMesh(projected, hue, frontPass, energy) {
       const x = a.x + (b.x - a.x) * phase;
       const y = a.y + (b.y - a.y) * phase;
       ctx.fillStyle = `hsla(${hue + 35}, 100%, 92%, ${0.7 * energy})`;
-      ctx.shadowColor = `hsla(${hue + 12}, 100%, 70%, .9)`;
-      ctx.shadowBlur = 10;
+      JarvisRender.drawGlow(ctx, hue + 12, x, y, 7, 0.25 * energy);
       ctx.beginPath();
       ctx.arc(x, y, 1.6, 0, Math.PI * 2);
       ctx.fill();
@@ -1221,6 +1227,13 @@ const coreOrbitConfigs = [
   { scale: 1.47, tiltX: 1.05, tiltY: 0.2, speed: 0.006, dash: [11, 8] },
   { scale: 1.66, tiltX: 0.48, tiltY: 1.1, speed: -0.0042, dash: [3, 10] },
   { scale: 1.83, tiltX: 1.42, tiltY: -0.58, speed: 0.0032, dash: [22, 7] },
+];
+
+// Inner "quantum rings" — visible inside the translucent shell
+const coreInnerRingConfigs = [
+  { scale: 0.52, tiltX: 0.85, tiltY: 0.15, speed: 0.013, color: 208 },
+  { scale: 0.66, tiltX: -0.42, tiltY: 1.2, speed: -0.009, color: 190 },
+  { scale: 0.6, tiltX: 1.5, tiltY: -0.7, speed: 0.007, color: 226 },
 ];
 
 function drawCoreOrbits(radius, ax, ay, hue, frontPass, energy) {
@@ -1253,40 +1266,310 @@ function drawCoreOrbits(radius, ax, ay, hue, frontPass, energy) {
     ctx.restore();
 
     if (frontPass) {
-      const beaconIndex = (Math.floor((t * Math.abs(orbit.speed) * 18 + orbitIndex * 29)) % 96 + 96) % 96;
-      const beacon = points[beaconIndex];
-      if (beacon.z > 0) {
-        ctx.save();
-        ctx.fillStyle = `hsla(${hue + 28}, 100%, 88%, ${0.8 * energy})`;
-        ctx.shadowColor = `hsla(${hue + 10}, 100%, 65%, .95)`;
-        ctx.shadowBlur = 14;
-        ctx.beginPath();
-        ctx.arc(beacon.x, beacon.y, 2.3 + orbitIndex * 0.35, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+      // Leading satellite (bright core) + trailing tracer (dim comet)
+      for (let beaconId = 0; beaconId < 2; beaconId++) {
+        const beaconOffset = beaconId === 0 ? 0 : -12;
+        const beaconIndex = ((Math.floor((t * Math.abs(orbit.speed) * 18 + orbitIndex * 29 + beaconOffset)) % 96) + 96) % 96;
+        const beacon = points[beaconIndex];
+        if (beacon.z > 0) {
+          const isLead = beaconId === 0;
+          ctx.save();
+          ctx.fillStyle = `hsla(${hue + 28}, 100%, 88%, ${(isLead ? 0.85 : 0.4) * energy})`;
+          JarvisRender.drawGlow(ctx, hue + 10, beacon.x, beacon.y, isLead ? 12 : 6, isLead ? 0.38 : 0.2);
+          ctx.beginPath();
+          ctx.arc(beacon.x, beacon.y, (isLead ? 2.3 : 1.2) + orbitIndex * 0.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
       }
     }
   }
 }
 
-function drawCore() {
+function drawInnerRings(radius, ax, ay, hue, frontPass, energy) {
+  for (let ringIndex = 0; ringIndex < coreInnerRingConfigs.length; ringIndex++) {
+    const ring = coreInnerRingConfigs[ringIndex];
+    const points = [];
+    const phase = t * ring.speed;
+    for (let i = 0; i <= 72; i++) {
+      const angle = i / 72 * Math.PI * 2 + phase;
+      let point = { x: Math.cos(angle), y: 0, z: Math.sin(angle) };
+      point = rotateCorePoint(point, ring.tiltX, ring.tiltY, phase * 0.15);
+      point = rotateCorePoint(point, ax * 0.4, ay * 0.35);
+      points.push(projectCorePoint(point, radius * ring.scale));
+    }
+
+    // Ring line, split by depth so the far half is dimmed behind the shell
+    ctx.save();
+    ctx.strokeStyle = `hsla(${ring.color}, 100%, 72%, ${(frontPass ? 0.34 : 0.05) * energy})`;
+    ctx.lineWidth = frontPass ? 0.9 : 0.5;
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= 72; i++) {
+      const p = points[i];
+      const behind = frontPass ? p.z < -0.05 : p.z >= -0.05;
+      if (behind) {
+        started = false;
+        continue;
+      }
+      if (!started) {
+        ctx.moveTo(p.x, p.y);
+        started = true;
+      } else {
+        ctx.lineTo(p.x, p.y);
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Orbiting electron particles on the front half
+    if (frontPass) {
+      for (let b = 0; b < 3; b++) {
+        const beaconIndex = ((Math.floor((t * Math.abs(ring.speed) * 16 + ringIndex * 23 + b * 24)) % 72) + 72) % 72;
+        const beacon = points[beaconIndex];
+        if (beacon.z > 0.03) {
+          ctx.save();
+          ctx.fillStyle = `hsla(${ring.color + 30}, 100%, 95%, ${0.9 * energy})`;
+          JarvisRender.drawGlow(ctx, ring.color, beacon.x, beacon.y, 9, 0.3 * energy);
+          ctx.beginPath();
+          ctx.arc(beacon.x, beacon.y, 1.5 + ringIndex * 0.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+  }
+}
+
+// Surface data streams: packets of light flowing along great circles on the shell
+function drawSurfaceStreams(radius, ax, ay, hue, energy) {
+  const streamCount = 5 + Math.round(4 * coreSmooth.activity);
+  for (let s = 0; s < streamCount; s++) {
+    const phase = t * (0.006 + (s % 3) * 0.002) * (s % 2 ? -1 : 1) + s * 2.1;
+    const tiltX = 0.9 + (s % 3) * 0.5;
+    const tiltY = s * 0.7;
+    const points = [];
+    const packetCount = 12;
+    for (let i = 0; i <= packetCount; i++) {
+      const angle = i / packetCount * Math.PI * 2 + phase;
+      let point = { x: Math.cos(angle), y: 0, z: Math.sin(angle) };
+      point = rotateCorePoint(point, tiltX, tiltY, 0);
+      point = rotateCorePoint(point, ax * 0.8, ay * 0.7);
+      points.push(projectCorePoint(point, radius * 1.0));
+    }
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < packetCount; i++) {
+      const a = points[i], b = points[(i + 1) % packetCount];
+      const zAvg = (a.z + b.z) / 2;
+      if (zAvg < -0.05) continue;
+      const bright = 0.5 + 0.5 * Math.sin(phase * 2 + i * 1.1);
+      ctx.strokeStyle = `hsla(${hue + 22}, 100%, ${78 + bright * 18}%, ${(0.26 + 0.32 * bright) * energy})`;
+      ctx.lineWidth = 1.2 + bright * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+// Volumetric dust disk: a fixed pool of particles with STABLE base angles.
+// Density ramps with activity via a smooth reveal gradient, so the count can
+// change without a single particle jumping to a new orbit. Uniform rotation
+// keeps the whole disk coherent instead of tearing into 5 speed bands.
+const ORBITAL_DUST_COUNT = 360;
+const orbitalDust = [];
+{
+  // baseAngle is HASH-scattered (not index-ordered), so revealing the first N
+  // particles thins the ring uniformly across the full circle instead of
+  // exposing one contiguous arc. Positions stay fixed; only density ramps.
+  const hash = (n) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
+  for (let i = 0; i < ORBITAL_DUST_COUNT; i++) {
+    orbitalDust.push({
+      baseAngle: hash(i + 1) * Math.PI * 2,
+      radiusJitter: 1 + Math.sin(i * 3.7) * 0.08,
+      height: ((i % 5) - 2) * 0.075,   // flattened disk thickness
+      size: 0.7 + (i % 7) * 0.3,
+      hueShift: (i % 6) * 9,
+    });
+  }
+}
+
+function drawAccretionRing(radius, ax, ay, hue, energy) {
+  const ringScale = 1.7;
+  const TILT_X = 0.5, TILT_Y = -0.3;
+  const rot = t * 0.0034;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Soft elliptical glow band so the disk reads as a coherent plane.
+  const band = ctx.createRadialGradient(0, 0, radius * 1.2, 0, 0, radius * ringScale * 1.18);
+  band.addColorStop(0, `hsla(${hue}, 90%, 55%, 0)`);
+  band.addColorStop(0.55, `hsla(${hue + 6}, 100%, 62%, ${0.09 * energy})`);
+  band.addColorStop(1, `hsla(${hue}, 90%, 45%, 0)`);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rot);
+  ctx.scale(1, 0.62);
+  ctx.fillStyle = band;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * ringScale * 1.18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Whole-ring coherent breathing, not per-particle flicker: every dust dot
+  // pulses together so the disk reads as one body in motion instead of a
+  // field of independent blinkers.
+  const breath = 0.85 + 0.15 * Math.sin(t * 0.022);
+
+  // How many particles are fully lit; the tail ramps to 0 over a band so the
+  // dense↔sparse boundary is a smooth gradient, never a pop. Idle still shows
+  // a full (sparse) ring, not a partial arc.
+  const count = renderer.quality === 'high' ? ORBITAL_DUST_COUNT : 160;
+  const active = Math.round(count * (0.58 + 0.42 * coreSmooth.activity));
+  const fadeBand = 40;
+  for (let i = 0; i < active; i++) {
+    const d = orbitalDust[i];
+    const reveal = Math.max(0, Math.min(1, (active - i) / fadeBand));
+    const angle = d.baseAngle + rot + Math.sin(d.baseAngle) * 0.18;
+    const radiusJitter = d.radiusJitter;
+    let point = {
+      x: Math.cos(angle) * radiusJitter,
+      y: d.height,
+      z: Math.sin(angle) * radiusJitter,
+    };
+    point = rotateCorePoint(point, TILT_X, TILT_Y, 0);
+    point = rotateCorePoint(point, ax * 0.75, ay * 0.65);
+    const p = projectCorePoint(point, radius * ringScale);
+    // Fade out smoothly as the particle swings behind the core instead of
+    // snapping off at a hard z-threshold — the limb crossing reads continuous.
+    const backFade = Math.max(0, Math.min(1, (p.z + 0.32) / 0.22));
+    if (backFade <= 0.01) continue;
+    const alpha = (0.5 + 0.7 * (p.z + 1) * 0.5) * breath * energy * reveal * backFade;
+    ctx.fillStyle = `hsla(${hue + d.hueShift}, 100%, ${72 + (d.hueShift % 24)}%, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, d.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Flowing energy filaments: short glowing streaks that slide along great
+// circles around the core (tangential flow), replacing the old outward spikes.
+// Stable per-index tilt means the count can ramp with activity without arcs
+// repositioning; new arcs just fade in via `reveal`.
+function drawFlowArcs(radius, ax, ay, hue, energy) {
+  const arcCount = 10 + Math.round(5 * coreSmooth.activity);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < arcCount; i++) {
+    const tiltA = i * 2.399963; // golden-angle spread
+    const tiltX = 0.55 + Math.cos(tiltA) * 0.85;
+    const tiltY = 0.4 + Math.sin(tiltA) * 0.65;
+    const flowSpeed = (0.006 + (i % 4) * 0.0022) * (i % 2 ? -1 : 1);
+    const phase = t * flowSpeed + i * 1.13;
+    const arcSpan = 1.05 + (i % 3) * 0.12;
+    const steps = 16;
+    const pts = [];
+    for (let j = 0; j <= steps; j++) {
+      const a = phase - arcSpan + (j / steps) * arcSpan;
+      const raw = { x: Math.cos(a), y: 0, z: Math.sin(a) };
+      const rot = rotateCorePoint(raw, tiltX, tiltY, 0);
+      const r2 = rotateCorePoint(rot, ax, ay);
+      pts.push(projectCorePoint(r2, radius * 1.02));
+    }
+    const reveal = Math.max(0, Math.min(1, (arcCount - i) / 3));
+    ctx.lineWidth = 1.5;
+    for (let j = 0; j < steps; j++) {
+      const a = pts[j], b = pts[j + 1];
+      const z = (a.z + b.z) * 0.5;
+      if (z < -0.03) continue;
+      const k = j / steps;
+      const fade = k * k;          // bright leading tip, dim tail
+      const alpha = (0.05 + 0.45 * fade) * energy * reveal;
+      const bright = hue + 26 - k * 18;
+      ctx.strokeStyle = `hsla(${bright}, 100%, ${66 + k * 22}%, ${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+// Nebula core: bright nucleus + orbiting micro-dust that reads as plasma
+function drawNebulaCore(radius, hue, energy) {
+  const nucleusRadius = radius * (0.15 + Math.sin(t * 0.028) * 0.018);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, nucleusRadius * 1.45);
+  core.addColorStop(0, `hsla(${hue + 38}, 100%, 100%, ${0.95 * energy})`);
+  core.addColorStop(0.22, `hsla(${hue + 18}, 100%, 80%, ${0.7 * energy})`);
+  core.addColorStop(0.55, `hsla(${hue}, 100%, 55%, ${0.28 * energy})`);
+  core.addColorStop(1, `hsla(${hue}, 100%, 45%, 0)`);
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(cx, cy, nucleusRadius * 1.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Swirling micro-dust orbiting the nucleus (fixed count, 'lighter' glow)
+  const count = renderer.quality === 'low' ? 12 : 44;
+  for (let i = 0; i < count; i++) {
+    const direction = i % 2 ? 1 : -1;
+    const angle = t * (0.007 + (i % 5) * 0.002) * direction + i * Math.PI * 2 / count;
+    const dist = nucleusRadius * (0.8 + (i % 6) * 0.42) + Math.sin(t * 0.02 + i) * 3;
+    const px = cx + Math.cos(angle) * dist;
+    const py = cy + Math.sin(angle) * dist * 0.7;
+    const pa = (0.2 + 0.3 * (0.5 + 0.5 * Math.sin(t * 0.03 + i * 2))) * energy;
+    ctx.fillStyle = `hsla(${hue + 25}, 100%, 86%, ${pa})`;
+    ctx.beginPath();
+    ctx.arc(px, py, 0.8 + (i % 4) * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+// Smoothed visual state so core parameters glide between conversation states.
+const coreSmooth = { radius: 112, hue: 192, energy: 0.72, speed: 0.0042, activity: 0 };
+
+function drawCore(dt = 1) {
   const profiles = {
     idle: { radius: 112, hue: 192, energy: 0.72, speed: 0.0042 },
     listening: { radius: 124, hue: 184, energy: 1.08, speed: 0.011 },
     thinking: { radius: 120, hue: 218, energy: 1.16, speed: 0.017 },
     speaking: { radius: 118, hue: 194, energy: 1.04, speed: 0.0075 },
   };
-  const profile = profiles[currentState] || profiles.idle;
-  const breathing = 1 + Math.sin(t * 0.018) * (currentState === STATE.IDLE ? 0.018 : 0.035);
-  const radius = Math.min(profile.radius, Math.min(W, H) * 0.15) * breathing;
-  const hue = profile.hue + Math.sin(t * 0.007) * 4;
-  const energy = profile.energy;
+  const target = profiles[currentState] || profiles.idle;
+  const k = renderer.animated ? 1 - Math.pow(0.955, dt) : 1;
+  coreSmooth.radius += (target.radius - coreSmooth.radius) * k;
+  coreSmooth.hue += (target.hue - coreSmooth.hue) * k;
+  coreSmooth.energy += (target.energy - coreSmooth.energy) * k;
+  coreSmooth.speed += (target.speed - coreSmooth.speed) * k;
+  // Activity eases 0 (standby) ↔ 1 (conversation) so layer counts and
+  // effects ramp in/out instead of popping during state transitions.
+  const targetActive = currentState === STATE.IDLE ? 0 : 1;
+  coreSmooth.activity += (targetActive - coreSmooth.activity) * k;
+  const breathing = 1 + Math.sin(t * 0.018) * (0.018 + 0.017 * coreSmooth.activity);
+  const radius = Math.min(coreSmooth.radius, Math.min(W, H) * 0.15) * breathing;
+  const hue = coreSmooth.hue + Math.sin(t * 0.007) * 4;
+  const energy = coreSmooth.energy;
+  const low = renderer.quality === 'low';
 
-  coreParallaxX += (coreParallaxTargetX - coreParallaxX) * 0.035;
-  coreParallaxY += (coreParallaxTargetY - coreParallaxY) * 0.035;
+  const pLerp = 1 - Math.pow(0.965, dt);
+  coreParallaxX += (coreParallaxTargetX - coreParallaxX) * pLerp;
+  coreParallaxY += (coreParallaxTargetY - coreParallaxY) * pLerp;
   const ax = 0.24 + coreParallaxX + Math.sin(t * 0.004) * 0.06;
-  const ay = t * profile.speed + coreParallaxY;
+  // Some layers use fractions of this angle, so wrapping it would jump.
+  coreAngle += coreSmooth.speed * dt;
+  const ay = coreAngle + coreParallaxY;
 
+  const grid = low ? null : projectCoreGrid(radius, ax, ay);
   const projectedMesh = coreMeshPoints.map(point =>
     projectCorePoint(rotateCorePoint(point, ax, ay), radius * 0.985)
   );
@@ -1308,7 +1591,10 @@ function drawCore() {
   ctx.save();
   const aura = ctx.createRadialGradient(cx, cy, radius * 0.2, cx, cy, radius * 2.35);
   aura.addColorStop(0, `hsla(${hue + 8}, 100%, 66%, ${0.13 * energy})`);
-  aura.addColorStop(0.34, `hsla(${hue}, 96%, 48%, ${0.07 * energy})`);
+  // The rim shares the aura gradient instead of blurring a full canvas per stroke.
+  aura.addColorStop(0.32, `hsla(${hue}, 96%, 48%, ${0.08 * energy})`);
+  aura.addColorStop(0.37, `hsla(${hue + 8}, 100%, 62%, ${0.22 * energy})`);
+  aura.addColorStop(0.46, `hsla(${hue}, 96%, 48%, ${0.07 * energy})`);
   aura.addColorStop(0.7, `hsla(${hue - 8}, 90%, 34%, ${0.018 * energy})`);
   aura.addColorStop(1, `hsla(${hue}, 90%, 30%, 0)`);
   ctx.fillStyle = aura;
@@ -1316,69 +1602,73 @@ function drawCore() {
   ctx.restore();
 
   drawCoreOrbits(radius, ax, ay, hue, false, energy);
-  drawCoreGrid(radius, ax, ay, hue, false, energy);
-  drawCoreMesh(projectedMesh, hue, false, energy);
+  if (!low) {
+    drawCoreGrid(grid.back, hue, false, energy);
+    drawCoreMesh(projectedMesh, hue, false, energy);
+    drawInnerRings(radius, ax, ay, hue, false, energy);
+  }
 
-  // Translucent body with an offset key light, deep terminator and hot rim.
+  // Glass-shell body: faint fill (inner structure stays visible), bright rim.
   ctx.save();
   const body = ctx.createRadialGradient(
     cx - radius * 0.32, cy - radius * 0.38, radius * 0.035,
     cx, cy, radius * 1.05
   );
-  body.addColorStop(0, `hsla(${hue + 34}, 100%, 95%, ${0.98 * energy})`);
-  body.addColorStop(0.08, `hsla(${hue + 22}, 100%, 76%, ${0.78 * energy})`);
-  body.addColorStop(0.28, `hsla(${hue + 6}, 92%, 48%, ${0.34 * energy})`);
-  body.addColorStop(0.58, `hsla(${hue - 6}, 86%, 24%, ${0.66 * energy})`);
-  body.addColorStop(0.84, `hsla(${hue - 14}, 90%, 10%, ${0.9 * energy})`);
-  body.addColorStop(1, `hsla(${hue + 6}, 100%, 64%, ${0.46 * energy})`);
+  body.addColorStop(0, `hsla(${hue + 34}, 100%, 92%, ${0.5 * energy})`);
+  body.addColorStop(0.12, `hsla(${hue + 22}, 100%, 70%, ${0.36 * energy})`);
+  body.addColorStop(0.4, `hsla(${hue + 6}, 90%, 42%, ${0.16 * energy})`);
+  body.addColorStop(0.68, `hsla(${hue - 6}, 84%, 22%, ${0.3 * energy})`);
+  body.addColorStop(0.9, `hsla(${hue - 12}, 88%, 10%, ${0.5 * energy})`);
+  body.addColorStop(1, `hsla(${hue + 6}, 100%, 62%, ${0.4 * energy})`);
   ctx.fillStyle = body;
-  ctx.shadowColor = `hsla(${hue + 8}, 100%, 58%, ${0.72 * energy})`;
-  ctx.shadowBlur = 34 + energy * 16;
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.fill();
-  ctx.shadowBlur = 0;
 
+  // Specular highlight (upper-left), sells the glassy surface
+  const specular = ctx.createRadialGradient(
+    cx - radius * 0.42, cy - radius * 0.46, 0,
+    cx - radius * 0.42, cy - radius * 0.46, radius * 0.34
+  );
+  specular.addColorStop(0, `hsla(${hue + 42}, 100%, 100%, ${0.42 * energy})`);
+  specular.addColorStop(0.5, `hsla(${hue + 30}, 100%, 88%, ${0.12 * energy})`);
+  specular.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = specular;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius * 0.985, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Terminator on the lower-right for depth
   const terminator = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
   terminator.addColorStop(0, 'rgba(0,0,0,0)');
-  terminator.addColorStop(0.52, 'rgba(0,0,0,0.02)');
-  terminator.addColorStop(1, 'rgba(0,3,14,0.7)');
+  terminator.addColorStop(0.55, 'rgba(0,0,0,0.02)');
+  terminator.addColorStop(1, 'rgba(0,3,14,0.6)');
   ctx.fillStyle = terminator;
   ctx.beginPath();
   ctx.arc(cx, cy, radius * 0.985, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = `hsla(${hue + 18}, 100%, 78%, ${0.44 * energy})`;
-  ctx.lineWidth = 1.2;
-  ctx.shadowColor = `hsla(${hue}, 100%, 64%, .9)`;
-  ctx.shadowBlur = 18;
+  ctx.strokeStyle = `hsla(${hue + 18}, 100%, 78%, ${0.5 * energy})`;
+  ctx.lineWidth = 1.3;
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
-  drawCoreGrid(radius, ax, ay, hue, true, energy);
+  // Nebula nucleus glows through the translucent shell
+  drawNebulaCore(radius, hue, energy);
+
+  if (grid) drawCoreGrid(grid.front, hue, true, energy);
   drawCoreMesh(projectedMesh, hue, true, energy);
-
-  // Internal reactor is visible through the surface and pulses with state.
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const nucleusRadius = radius * (0.19 + Math.sin(t * 0.028) * 0.018);
-  const nucleus = ctx.createRadialGradient(cx - nucleusRadius * 0.2, cy - nucleusRadius * 0.25, 0, cx, cy, nucleusRadius * 1.6);
-  nucleus.addColorStop(0, `hsla(${hue + 38}, 100%, 100%, ${0.98 * energy})`);
-  nucleus.addColorStop(0.22, `hsla(${hue + 20}, 100%, 78%, ${0.76 * energy})`);
-  nucleus.addColorStop(0.52, `hsla(${hue}, 100%, 58%, ${0.3 * energy})`);
-  nucleus.addColorStop(1, `hsla(${hue}, 100%, 48%, 0)`);
-  ctx.fillStyle = nucleus;
-  ctx.beginPath();
-  ctx.arc(cx, cy, nucleusRadius * 1.65, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
+  if (!low) {
+    drawInnerRings(radius, ax, ay, hue, true, energy);
+    drawSurfaceStreams(radius, ax, ay, hue, energy);
+    drawAccretionRing(radius, ax, ay, hue, energy);
+  }
   drawCoreOrbits(radius, ax, ay, hue, true, energy);
 
   // Horizontal anamorphic flare and conversation-state shockwaves.
-  const flareWidth = radius * (currentState === STATE.IDLE ? 1.9 : 2.7);
+  const flareWidth = radius * (1.9 + 0.8 * coreSmooth.activity);
   const flare = ctx.createLinearGradient(cx - flareWidth, cy, cx + flareWidth, cy);
   flare.addColorStop(0, `hsla(${hue}, 100%, 60%, 0)`);
   flare.addColorStop(0.38, `hsla(${hue}, 100%, 70%, ${0.025 * energy})`);
@@ -1388,80 +1678,39 @@ function drawCore() {
   ctx.fillStyle = flare;
   ctx.fillRect(cx - flareWidth, cy - 0.55, flareWidth * 2, 1.1);
 
-  if (currentState !== STATE.IDLE) {
-    const pulseCount = currentState === STATE.THINKING ? 3 : 2;
+  if (coreSmooth.activity > 0.02) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const pulseCount = 2 + Math.round(coreSmooth.activity * (currentState === STATE.THINKING ? 1 : 0));
     for (let i = 0; i < pulseCount; i++) {
       const phase = ((t * 0.65 + i * 48) % 96) / 96;
       const pulseRadius = radius * 1.05 + phase * radius * 1.25;
-      ctx.strokeStyle = `hsla(${hue + 8}, 100%, 68%, ${(1 - phase) * 0.11 * energy})`;
-      ctx.lineWidth = 0.75;
+      const shock = (1 - phase) * 0.2 * energy * (0.25 + 0.75 * coreSmooth.activity);
+      ctx.strokeStyle = `hsla(${hue + 8}, 100%, 74%, ${shock})`;
+      ctx.lineWidth = 0.9 + (1 - phase) * 1.0;
       ctx.beginPath();
       ctx.ellipse(cx, cy, pulseRadius, pulseRadius * (0.72 + phase * 0.2), 0, 0, Math.PI * 2);
       ctx.stroke();
     }
+    ctx.restore();
   }
+
+  // Flowing energy filaments sweeping around the core, outermost layer
+  if (renderer.quality === 'high') drawFlowArcs(radius, ax, ay, hue, energy);
 }
 
-function drawParticles() {
+function drawParticles(dt) {
+  JarvisRender.stepParticles(particles, dt, {
+    state: currentState, cx, cy, width: W, height: H, spawn: spawnParticle,
+  });
   for (const p of particles) {
-    p.life += 0.0003;
-    if (p.life >= p.maxLife) {
-      Object.assign(p, spawnParticle(currentState === STATE.LISTENING || currentState === STATE.SPEAKING));
-      p.life = 0;
-    }
-
     const progress = p.life / p.maxLife;
     const fade = progress < 0.2 ? progress / 0.2 : progress > 0.7 ? (1 - progress) / 0.3 : 1;
-
-    if (currentState === STATE.LISTENING) {
-      const dx = cx - p.x;
-      const dy = cy - p.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
-      const force = 2.5 / dist;
-      p.vx += dx / dist * force * 0.02;
-      p.vy += dy / dist * force * 0.02;
-      p.vx *= 0.98;
-      p.vy *= 0.98;
-    } else if (currentState === STATE.THINKING) {
-      const dx = cx - p.x;
-      const dy = cy - p.y;
-      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
-      const orbitForce = 0.03;
-      p.vx += (-dy / dist) * orbitForce;
-      p.vy += (dx / dist) * orbitForce;
-      p.vx *= 0.995;
-      p.vy *= 0.995;
-    } else if (currentState === STATE.SPEAKING) {
-      const dx = p.x - cx;
-      const dy = p.y - cy;
-      const dist = Math.sqrt(dx * dx + dy * dy) + 0.01;
-      p.vx += dx / dist * 0.015;
-      p.vy += dy / dist * 0.015;
-      p.vx *= 0.995;
-      p.vy *= 0.995;
-    }
-
-    p.x += p.vx;
-    p.y += p.vy;
-
-    if (p.x < -50) p.x = W + 50;
-    if (p.x > W + 50) p.x = -50;
-    if (p.y < -50) p.y = H + 50;
-    if (p.y > H + 50) p.y = -50;
-
-    // Draw as glowing sphere with radial gradient (no trails)
     const pulseSize = 1 + Math.sin(t * 0.05 + p.pulse) * 0.35;
     const stateMul = currentState === STATE.IDLE ? 1 : currentState === STATE.THINKING ? 2.2 : 1.8;
     const r = p.size * pulseSize * stateMul;
-    const alpha = p.alpha * fade * globalAlpha * (currentState === STATE.IDLE ? 1 : 1.3);
-    const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-    grad.addColorStop(0, `hsla(${p.hue}, 90%, 80%, ${alpha})`);
-    grad.addColorStop(0.3, `hsla(${p.hue}, 80%, 60%, ${alpha * 0.6})`);
-    grad.addColorStop(1, `hsla(${p.hue}, 70%, 50%, 0)`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.fill();
+    const alpha = p.alpha * fade * (currentState === STATE.IDLE ? 1 : 1.3);
+    JarvisRender.drawGlow(ctx, p.hue, p.x, p.y, r, alpha);
   }
 }
 
@@ -1470,20 +1719,21 @@ function drawTendrils() {
   if (currentState === STATE.IDLE) return;
   const maxDist = currentState === STATE.THINKING ? 160 : 110;
   const tendrilAlpha = currentState === STATE.THINKING ? 0.06 : 0.035;
-  // Only check particles within 350px of center
   const nearby = [];
+  const maxLinks = renderer.quality === 'high' ? 72 : 40;
   for (const p of particles) {
     const dx = p.x - cx, dy = p.y - cy;
-    if (Math.sqrt(dx * dx + dy * dy) < 380) nearby.push(p);
+    if (dx * dx + dy * dy < 380 * 380) nearby.push(p);
+    if (nearby.length === maxLinks) break;
   }
-  const limit = Math.min(nearby.length, 72);
+  const limit = nearby.length;
   for (let i = 0; i < limit; i++) {
     for (let j = i + 1; j < limit; j++) {
       const dx = nearby[j].x - nearby[i].x;
       const dy = nearby[j].y - nearby[i].y;
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist < maxDist && dist > 15) {
-        const alpha = (1 - dist / maxDist) * tendrilAlpha * globalAlpha;
+        const alpha = (1 - dist / maxDist) * tendrilAlpha;
         const mx = (nearby[i].x + nearby[j].x) / 2;
         const my = (nearby[i].y + nearby[j].y) / 2;
         const sway = Math.sin(t * 0.015 + i * 0.7 + j * 0.3) * 18;
@@ -1526,6 +1776,7 @@ function animateWaveform(active) {
 
 let waveformInterval = null;
 function startWaveform() {
+  if (!renderer.animated || document.hidden) return;
   animateWaveform(true);
   if (waveformInterval) return;
   waveformInterval = setInterval(() => {
@@ -1584,6 +1835,7 @@ let currentStreamingBubble = null;
 
 function setState(newState) {
   currentState = newState;
+  renderer.invalidate();
   document.body.dataset.state = newState;
   const hint = document.getElementById('hint');
   const btnMic = document.getElementById('btnMic');
@@ -1734,6 +1986,26 @@ const RECOGNITION_TIMEOUT_MS = 12000;
 
 // ── Server Health ────────────────────────────
 let serverOnline = true;
+
+// SYSTEM CORE shows measured values. A value nobody measured stays "--".
+async function updateSystemStatus() {
+  if (document.hidden) return;
+  let status = {};
+  try {
+    const resp = await fetch('/api/system', { signal: AbortSignal.timeout(5000) });
+    if (resp.ok) status = await resp.json();
+  } catch (e) {}
+  const show = (id, text, warn) => {
+    const node = document.getElementById(id);
+    node.textContent = text ?? '--';
+    node.classList.toggle('warn', warn);
+  };
+  const percent = value => Number.isFinite(value) ? value + '%' : undefined;
+  show('metricCpu', percent(status.cpu), status.cpu >= 90);
+  show('metricMemory', percent(status.memory), status.memory >= 90);
+  show('metricModel', status.model === '' ? 'NO API KEY' : status.model, status.model === '');
+  show('metricVoice', { local: 'LOCAL', edge: 'EDGE ONLINE', none: 'UNAVAILABLE' }[status.voice], status.voice === 'none');
+}
 
 async function checkServerHealth() {
   try {
@@ -1922,6 +2194,7 @@ function toggleMic() {
 // stopping recognition, while keeping deliberate later presses toggleable.
 let lastMicHotkeyAt = -Infinity;
 function activateMicFromHotkey() {
+  if (jarvisVision.isOpen()) return;
   const now = performance.now();
   if (now - lastMicHotkeyAt < 1200) return;
   lastMicHotkeyAt = now;
@@ -2432,6 +2705,7 @@ function updateTypewriter(fullText, bubble) {
 }
 
 function typewriterTick(bubble) {
+  if (!renderer.animated) return finishTypewriter(bubble);
   if (typewriterBuffer.length < typewriterTarget.length) {
     typewriterBuffer = typewriterTarget.slice(0, typewriterBuffer.length + 1);
     if (bubble) {
@@ -2525,6 +2799,12 @@ function updateCoreStatus(status, round) {
     return;
   }
   switch (status) {
+    case 'planning':
+      stateSub.textContent = '本地任务执行中';
+      break;
+    case 'aggregating':
+      stateSub.textContent = '正在汇总结果';
+      break;
     case 'thinking':
       stateSub.textContent = 'NEURAL SYNTHESIS';
       break;
@@ -2533,7 +2813,7 @@ function updateCoreStatus(status, round) {
       break;
     default:
       if (status && status.startsWith('tool:')) {
-        stateSub.textContent = 'EXEC: ' + status.slice(5).toUpperCase();
+        stateSub.textContent = window.jarvisChat.toolStatus(status);
       } else if (status) {
         stateSub.textContent = status.toUpperCase();
       }
@@ -2564,8 +2844,10 @@ async function processUserInput(text) {
   startTypewriter(jarvisBubble);
 
   let fullText = '';
+  let textOnly = false;
   let startedSpeaking = false;
   let receivedAnyText = false;
+  let sources = [];
   let lastError = null;
   const maxRetries = 2;
   const retryDelays = [1000, 2000];
@@ -2592,14 +2874,16 @@ async function processUserInput(text) {
 
       for await (const [event, data] of window.jarvisChat.events(resp)) {
         if (chatController.signal.aborted || activeChatRequestId !== requestId) return;
-        if (event === 'text') {
+        if (event === 'meta') {
+          textOnly = Boolean(data.text_only);
+        } else if (event === 'text') {
           if (!startedSpeaking) {
             setState(STATE.SPEAKING);
             startedSpeaking = true;
           }
           receivedAnyText = true;
           fullText += data.text;
-          speechStream.push(data.text);
+          if (!textOnly) speechStream.push(data.text);
           updateTypewriter(fullText, jarvisBubble);
         } else if (event === 'error') {
           fullText = '出了点问题: ' + data.message;
@@ -2613,10 +2897,12 @@ async function processUserInput(text) {
           updateCoreStatus(data.state);
         } else if (event === 'round') {
           updateCoreStatus(null, data);
+        } else if (event === 'sources') {
+          sources = data.sources;
         } else if (event === 'cancelled') {
           throw new DOMException('Chat cancelled', 'AbortError');
         } else if (event === 'done' && data.text && data.text !== fullText) {
-          if (data.text.startsWith(fullText)) speechStream.push(data.text.slice(fullText.length));
+          if (!textOnly && data.text.startsWith(fullText)) speechStream.push(data.text.slice(fullText.length));
           fullText = data.text;
           updateTypewriter(fullText, jarvisBubble);
         }
@@ -2639,6 +2925,8 @@ async function processUserInput(text) {
         if (time) jarvisBubble.insertBefore(finalTextNode, time);
         else jarvisBubble.appendChild(finalTextNode);
       }
+
+      window.jarvisChat.showSources(jarvisBubble, sources);
 
       if (currentState !== STATE.SPEAKING) setState(STATE.SPEAKING);
       speechStream.finish();
@@ -2806,7 +3094,9 @@ function showNotification(msg, type = 'info', duration = 4000) {
 
   while (stack.children.length >= MAX_NOTIFICATIONS) {
     // A delayed animation cannot shrink the stack during this loop.
-    const oldest = stack.firstElementChild;
+    // Reminders wait for an answer, so passing messages make room first.
+    const cards = Array.from(stack.children);
+    const oldest = cards.find(node => !node.classList.contains('interactive')) || cards[0];
     clearTimeout(oldest._timer);
     oldest.remove();
   }
@@ -2814,7 +3104,12 @@ function showNotification(msg, type = 'info', duration = 4000) {
   const card = document.createElement('div');
   card.className = 'notification-card ' + type;
   card.dataset.notifId = id;
-  card.textContent = msg;
+  if (typeof msg === 'string') {
+    card.textContent = msg;
+  } else {
+    card.classList.add('interactive');
+    card.appendChild(msg);
+  }
   stack.appendChild(card);
 
   const timer = setTimeout(() => removeNotification(id), duration);
@@ -2832,33 +3127,20 @@ function removeNotification(id) {
 
 function showToast(msg) { showNotification(msg, 'info', 2500); }
 
-async function checkReminders() {
-  if (document.hidden) return;
-  try {
-    const resp = await fetch('/api/reminders/check');
-    if (!resp.ok) return;
-    const data = await resp.json();
-    for (const reminder of (data.reminders || [])) {
-      const message = '提醒：' + reminder.message;
-      showNotification(message, 'warning', 8000);
-      if (currentState === STATE.IDLE) {
-        setState(STATE.SPEAKING);
-        speakText(message, () => setState(STATE.IDLE), startInterruptListening);
-      }
-    }
-  } catch (error) {
-    console.warn('Reminder check failed:', error);
+// While this view is hidden, the pet or a system notification shows the reminder.
+const checkReminders = jarvisReminders.start(reminder => {
+  const id = showNotification(jarvisReminders.notice(reminder, () => removeNotification(id)), 'warning', 600000);
+  if (currentState === STATE.IDLE) {
+    setState(STATE.SPEAKING);
+    speakText(reminder.text, () => setState(STATE.IDLE), startInterruptListening);
   }
-}
+});
 
 // ── Settings and diagnostics ─────────────────
 function applyRuntimeSettings(settings) {
   voiceEnabled = settings.voice_enabled !== false;
-  renderQuality = ['auto', 'high', 'balanced', 'low'].includes(settings.render_quality)
-    ? settings.render_quality : 'auto';
-  effectiveRenderQuality = renderQuality === 'auto' ? 'high' : renderQuality;
-  animationsEnabled = settings.animations_enabled !== false;
-  document.body.classList.toggle('animations-off', !animationsEnabled);
+  renderer.configure(settings);
+  syncWaveform();
   const voiceBtn = document.getElementById('voiceBtn');
   voiceBtn.textContent = voiceEnabled ? 'VOICE' : 'MUTE';
   voiceBtn.classList.toggle('muted', !voiceEnabled);
@@ -2866,12 +3148,8 @@ function applyRuntimeSettings(settings) {
   const animationSetting = document.getElementById('settingAnimations');
   const qualitySetting = document.getElementById('settingQuality');
   if (voiceSetting) voiceSetting.checked = voiceEnabled;
-  if (animationSetting) animationSetting.checked = animationsEnabled;
-  if (qualitySetting) qualitySetting.value = renderQuality;
-  if (W && H) {
-    initParticles();
-    spaceDust = null;
-  }
+  if (animationSetting) animationSetting.checked = renderer.animated;
+  if (qualitySetting) qualitySetting.value = renderer.mode;
 }
 
 async function loadSettings() {
@@ -2941,44 +3219,26 @@ async function refreshDiagnostics() {
   }
 }
 
-// ── Render Loop ─────────────────────────────
-function updateAdaptiveQuality(renderCost) {
-  if (renderQuality !== 'auto') return;
-  renderFrameSamples.push(renderCost);
-  if (renderFrameSamples.length < 90) return;
-  const average = renderFrameSamples.reduce((sum, value) => sum + value, 0) / renderFrameSamples.length;
-  renderFrameSamples = [];
-  let next = effectiveRenderQuality;
-  if (average > 18) next = 'low';
-  else if (average > 11 && effectiveRenderQuality === 'high') next = 'balanced';
-  else if (average < 6 && effectiveRenderQuality === 'low') next = 'balanced';
-  else if (average < 4.5 && effectiveRenderQuality === 'balanced') next = 'high';
-  if (next !== effectiveRenderQuality) {
-    effectiveRenderQuality = next;
-    initParticles();
-    spaceDust = null;
+function syncWaveform() {
+  if (renderer.animated && !document.hidden &&
+      (currentState === STATE.LISTENING || currentState === STATE.SPEAKING)) {
+    startWaveform();
+  } else {
+    stopWaveform();
   }
 }
 
-function render(now = performance.now()) {
-  requestAnimationFrame(render);
-  if (document.hidden) return;
-  const interval = !animationsEnabled ? 500 :
-    effectiveRenderQuality === 'low' ? 1000 / 30 :
-    effectiveRenderQuality === 'balanced' ? 1000 / 45 : 1000 / 60;
-  if (now - lastRenderAt < interval) return;
-  lastRenderAt = now;
-  const renderStarted = performance.now();
-  if (animationsEnabled) t++;
-  if (t > 100000) t = 0;
+// ── Render Loop ─────────────────────────────
+function render(dt) {
+  t += dt;
+  ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
   drawBackground();
-  if (effectiveRenderQuality !== 'low') drawSpaceDust();
-  if (effectiveRenderQuality === 'high') drawHexGrid();
-  drawEnergyMotes();
-  drawParticles();
-  if (effectiveRenderQuality !== 'low') drawTendrils();
-  drawCore();
-  updateAdaptiveQuality(performance.now() - renderStarted);
+  if (renderer.quality !== 'low') drawSpaceDust();
+  if (renderer.quality === 'high') drawHexLayer();
+  drawEnergyMotes(dt);
+  drawParticles(dt);
+  if (renderer.quality !== 'low') drawTendrils();
+  drawCore(dt);
 }
 
 function notifyDesktopReady() {
@@ -2993,7 +3253,6 @@ function notifyDesktopReady() {
 const startTime = Date.now();
 
 function boot() {
-  resize();
   updateClock();
   updateUptime();
   setInterval(updateClock, 1000);
@@ -3004,15 +3263,13 @@ function boot() {
     preinitSpeech();
     loadSettings();
     restoreConversation();
-    initParticles();
-    initEnergyMotes();
     initWaveform();
     updateMemoryStatus();
     setInterval(updateMemoryStatus, 30000);
     checkServerHealth();
     setInterval(checkServerHealth, 15000);
-    checkReminders();
-    setInterval(checkReminders, 15000);
+    updateSystemStatus();
+    setInterval(updateSystemStatus, 15000);
 
     // Hide boot screen
     const bootScreen = document.getElementById('bootScreen');
@@ -3020,7 +3277,7 @@ function boot() {
     setTimeout(() => { if (bootScreen.parentNode) bootScreen.remove(); }, 600);
 
     // Start render loop
-    render();
+    renderer.start();
     notifyDesktopReady();
   }, 80);
 }
@@ -3043,9 +3300,12 @@ if (document.readyState === 'loading') {
 }
 window.addEventListener('pywebviewready', notifyDesktopReady);
 document.addEventListener('visibilitychange', () => {
+  renderer.visibilityChanged();
+  syncWaveform();
   if (!document.hidden) {
     restoreConversation();
     checkReminders();
+    updateSystemStatus();
     if (currentState === STATE.SPEAKING && activeSpeechQueue?.started) startInterruptListening();
     return;
   }
@@ -3054,6 +3314,12 @@ document.addEventListener('visibilitychange', () => {
   window.jarvisLocalSpeech.stop(true);
   localSpeechMode = null;
 });
+
+jarvisProactive.start(
+  () => !jarvisVision.isOpen() && currentState === STATE.IDLE && !document.getElementById('textInput').value &&
+    !document.getElementById('settingsOverlay').classList.contains('visible'),
+  message => showNotification(message, 'info', 10000)
+);
 </script>
 </body>
 </html>

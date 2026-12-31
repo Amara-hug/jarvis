@@ -14,7 +14,8 @@ from collections import defaultdict, deque
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from jarvis.config import PROJECT_ROOT, config
+from jarvis import __version__
+from jarvis.config import CONFIG_WARNINGS, PROJECT_ROOT, config
 
 
 LOG_PATH = PROJECT_ROOT / "jarvis.log"
@@ -90,6 +91,8 @@ def runtime_checks() -> dict:
     add("api_key", bool(config.DEEPSEEK_API_KEY),
         "已配置" if config.DEEPSEEK_API_KEY else "未配置 DEEPSEEK_API_KEY")
 
+    add("settings", not CONFIG_WARNINGS, "；".join(CONFIG_WARNINGS) or "配置有效")
+
     db_ok = False
     db_detail = config.SQLITE_PATH
     try:
@@ -111,6 +114,10 @@ def runtime_checks() -> dict:
     edge_version = _package_version("edge-tts")
     add("neural_tts", edge_version is not None,
         f"edge-tts {edge_version}; {config.TTS_VOICE}" if edge_version else "edge-tts 未安装")
+
+    ocr_version = _package_version("rapidocr-onnxruntime")
+    add("local_ocr", ocr_version is not None,
+        f"RapidOCR {ocr_version}" if ocr_version else "rapidocr-onnxruntime 未安装")
 
     webview_version = _package_version("pywebview")
     add("desktop_webview", webview_version is not None,
@@ -144,6 +151,7 @@ def runtime_checks() -> dict:
         "status": "ok" if all(item["ok"] for item in checks) else "degraded",
         "checks": checks,
         "runtime": {
+            "version": __version__,
             "python": sys.version.split()[0],
             "platform": platform.platform(),
             "pid": os.getpid(),

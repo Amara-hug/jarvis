@@ -7,8 +7,10 @@ import time
 import webbrowser
 
 
+from jarvis.config import config
+
 HOST = "127.0.0.1"
-PORT = 8800
+PORT = config.PORT
 
 
 def bind_server_socket(port: int = PORT, host: str = HOST) -> socket.socket:
@@ -20,7 +22,9 @@ def bind_server_socket(port: int = PORT, host: str = HOST) -> socket.socket:
         listener.bind((host, port))
     except OSError as exc:
         listener.close()
-        raise SystemExit(f"无法监听 {host}:{port}，请检查端口是否被占用。{exc}") from exc
+        raise SystemExit(
+            f"无法监听 {host}:{port}，请检查 Jarvis 是否已在运行，或端口是否被其他程序占用。{exc}"
+        ) from exc
     return listener
 
 
@@ -70,13 +74,37 @@ def run_desktop():
 
 def main():
     parser = argparse.ArgumentParser(description="J.A.R.V.I.S. 私人管家系统")
-    parser.add_argument("--web", action="store_true",
-                        help="启动网页版 (浏览器访问)")
-    parser.add_argument("--desktop", action="store_true", default=True,
-                        help="启动桌面沉浸式应用 (默认)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--web", action="store_true", help="启动网页版 (浏览器访问)")
+    mode.add_argument("--desktop", action="store_true", help="启动桌面沉浸式应用 (默认)")
+    mode.add_argument("--mobile", action="store_true", help="启动独立手机端，默认仅本机")
+    parser.add_argument("--host", help="手机端监听的私有 IPv4 地址")
+    parser.add_argument("--port", type=int, help="手机端端口，默认 8801")
+    parser.add_argument("--cert", help="手机信任的 HTTPS 证书文件")
+    parser.add_argument("--key", help="HTTPS 证书私钥文件")
     args = parser.parse_args()
 
-    if args.web:
+    if args.mobile:
+        import uvicorn
+        from jarvis.mobile import create_mobile_app, mobile_origin
+
+        host = args.host or HOST
+        port = 8801 if args.port is None else args.port
+        try:
+            origin = mobile_origin(host, port, args.cert, args.key)
+        except ValueError as exc:
+            parser.error(str(exc))
+        with bind_server_socket(port, host) as listener:
+            settings = uvicorn.Config(
+                create_mobile_app(origin), host=host, port=port, log_level="warning",
+                ssl_certfile=args.cert, ssl_keyfile=args.key, proxy_headers=False,
+                access_log=False,
+            )
+            print(f"  Jarvis 手机端  {origin}  在手机上点击「获取配对码」", flush=True)
+            uvicorn.Server(settings).run(sockets=[listener])
+    elif any(value is not None for value in (args.host, args.port, args.cert, args.key)):
+        parser.error("网络参数仅适用于 --mobile")
+    elif args.web:
         run_web()
     else:
         run_desktop()

@@ -10,6 +10,7 @@ from typing import TypedDict
 
 from langgraph.graph import StateGraph, END
 
+from jarvis.config import config
 from jarvis.llm import get_llm
 from jarvis.persona import (
     build_system_prompt,
@@ -54,7 +55,7 @@ def generate(state: ConversationState) -> ConversationState:
     response = get_llm().chat_sync(
         system_prompt=system_prompt,
         messages=messages,
-        model=None,  # 使用 CORE_MODEL
+        model=config.CORE_MODEL,
     )
     state["response_text"] = response
     return state

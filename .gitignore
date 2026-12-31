@@ -12,3 +12,15 @@ jarvis_config.json
 *.db-shm
 *.db-wal
 models/
+# Personal knowledge base. Ship only the built-in quick start.
+/knowledge/*
+!/knowledge/Jarvis使用指南.md
+
+# Local tool caches and worktrees
+.npm-cache/
+.tools/
+
+# Local HTTPS certificates and keys
+*.pem
+*.key
+*.pfx

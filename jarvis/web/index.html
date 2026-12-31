@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%2300a8cc'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%23e8fbff'/%3E%3C/svg%3E">
 <title>Jarvis</title>
 <style>
   :root {
@@ -33,6 +34,7 @@
   /* ── Sidebar ─────────────────────────────── */
   .sidebar {
     width: 280px;
+    overflow-y: auto;
     background: var(--surface);
     border-right: 1px solid var(--border);
     display: flex;
@@ -62,6 +64,26 @@
     padding: 16px 20px;
     border-bottom: 1px solid var(--border);
   }
+
+  #planDialog {
+    margin: auto; width: min(460px, 92vw); padding: 24px;
+    border-radius: 16px; background: var(--surface); color: var(--text);
+    border: 1px solid var(--border);
+  }
+  #planDialog::backdrop { background: rgba(4, 6, 16, .72); }
+  #planDialog h2 { font-size: 19px; }
+  #planDialog p { font-size: 13px; color: #b9bbd5; line-height: 1.7; margin: 10px 0; }
+  #planDialog textarea {
+    display: block; width: 100%; padding: 14px; font: inherit; font-size: 15px;
+    line-height: 1.8; resize: vertical; color: inherit; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 10px;
+  }
+  #planDialog textarea:focus { outline: 2px solid var(--accent); }
+  #planDialog footer { display: flex; gap: 8px; justify-content: end; }
+  #planDialog .btn { width: auto; text-align: center; padding: 10px 16px; margin: 0; }
+  #planDialog .run-plan { background: #31675c; color: white; }
+  .agenda-actions { display: flex; gap: 8px; }
+  .agenda-actions .btn { flex: 1; text-align: center; padding-inline: 4px; }
 
   .sidebar-section h3 {
     font-size: 11px;
@@ -216,6 +238,7 @@
   }
 
   .bubble {
+    white-space: pre-wrap;
     padding: 12px 16px;
     border-radius: 12px;
     font-size: 14px;
@@ -351,6 +374,15 @@
   .hint-bar span { margin: 0 8px; cursor: pointer; }
   .hint-bar span:hover { color: var(--text); }
 
+  #noticeStack {
+    position: fixed; right: 22px; top: 56px; z-index: 110;
+    max-width: min(340px, calc(100vw - 44px)); pointer-events: none;
+  }
+  #noticeStack > div {
+    background: var(--surface2); border: 1px solid var(--accent);
+    color: var(--text); font-size: 14px; padding: 12px 16px;
+    border-radius: 12px; margin-top: 8px; overflow-wrap: anywhere;
+  }
   .memory-toast {
     position: fixed;
     bottom: 100px;
@@ -394,6 +426,9 @@
     margin-bottom: 8px;
   }
 </style>
+<link rel="stylesheet" href="/static/proactive.css">
+<link rel="stylesheet" href="/static/reminders.css">
+<link rel="stylesheet" href="/static/vision.css">
 </head>
 <body>
 
@@ -401,13 +436,21 @@
 <aside class="sidebar">
   <div class="sidebar-header">
     <h1>JARVIS</h1>
-    <div class="subtitle">私人管家系统 v1.1.1</div>
+    <div class="subtitle">私人管家系统 v{{version}}</div>
   </div>
 
   <div class="sidebar-section">
     <h3>操作</h3>
-    <button class="btn" onclick="clearMemory()">清除对话上下文</button>
-    <button class="btn danger" onclick="refreshProfile()">刷新用户画像</button>
+    <div class="agenda-actions">
+      <button class="btn" onclick="sendQuick('/agenda')" title="查看今天的本机提醒">今日日程</button>
+      <button class="btn" onclick="sendQuick('/brief')" title="按下一条提醒查找本地资料">今日简报</button>
+    </div>
+    <button class="btn" onclick="stopListening(); jarvisReminders.open({systemNotices: true})">提醒</button>
+    <button class="btn" id="openPlan" onclick="openPlan()">任务编排</button>
+    <button class="btn" onclick="stopListening(); jarvisVision.open()">视觉助手</button>
+    <button class="btn" onclick="jarvisProactive.open()">主动管家</button>
+    <button class="btn danger" onclick="clearMemory()">清除对话上下文</button>
+    <button class="btn" onclick="refreshProfile()">刷新用户画像</button>
     <label class="continuous-voice">
       <input type="checkbox" id="continuousVoice" autocomplete="off">
       语音提问后，播报完自动续听
@@ -419,6 +462,21 @@
     <div style="font-size:11px;color:var(--dim);">（尚无画像，多聊聊就会记住的）</div>
   </div>
 </aside>
+
+<dialog id="planDialog" aria-labelledby="planTitle">
+  <form onsubmit="event.preventDefault(); runPlan()">
+    <h2 id="planTitle">任务编排</h2>
+    <p id="planHelp">每行一项，最多 6 项。可查日程、简报、知识库原文、每日总结和习惯。所有查询都在本机完成。</p>
+    <textarea id="planSteps" aria-label="任务列表" aria-describedby="planHelp" rows="5" maxlength="2048" required autofocus>昨日总结
+明天的日程
+按下一条提醒查资料</textarea>
+    <p>可直接修改上面的示例。指定资料时可写「查知识库 项目评审」。</p>
+    <footer>
+      <button class="btn" type="button" onclick="document.getElementById('planDialog').close()">取消</button>
+      <button class="btn run-plan" type="submit">执行并汇总</button>
+    </footer>
+  </form>
+</dialog>
 
 <!-- Main Chat -->
 <main class="main">
@@ -436,8 +494,9 @@
 
   <div class="hint-bar">
     <span onclick="sendQuick('今天天气怎么样')">🌤 天气</span>
-    <span onclick="sendQuick('帮我总结一下今天')">📋 总结</span>
+    <span onclick="sendQuick('/summary')">📋 每日总结</span>
     <span onclick="sendQuick('给我讲个笑话')">😂 笑话</span>
+    <span onclick="sendQuick('/kb')" title="查看文档和提问方式">📚 知识库</span>
     <span onclick="sendQuick('你有什么功能')">❓ 功能</span>
   </div>
 
@@ -448,18 +507,23 @@
       <input type="text" id="userInput" placeholder="和 Jarvis 说点什么..." autofocus
              onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();sendMessage();}">
       <button class="voice-toggle" id="voiceToggle" title="语音播报" onclick="toggleVoice()">🔊</button>
-      <button id="sendBtn" onclick="sendMessage()">发送</button>
+      <button id="sendBtn" onclick="isStreaming ? stopReply() : sendMessage()">发送</button>
     </div>
   </div>
 </main>
+<div id="noticeStack" role="status"></div>
 
 <script src="/static/chat-client.js"></script>
+<script src="/static/vision.js"></script>
+<script src="/static/proactive.js"></script>
+<script src="/static/reminders.js"></script>
 <script>
 const WEB_CONVERSATION = 'default';
 const messagesEl = document.getElementById('messages');
 const inputEl = document.getElementById('userInput');
 const sendBtn = document.getElementById('sendBtn');
 let isStreaming = false;
+let activeReply = null;
 let voiceEnabled = true;
 let recognition = null;
 let voiceGeneration = 0;
@@ -563,7 +627,12 @@ inputEl.addEventListener('keydown', event => {
   stopListening();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopListening();
+  if (document.hidden) {
+    stopListening();
+    return;
+  }
+  document.title = 'Jarvis';
+  checkReminders();
 });
 window.addEventListener('blur', stopListening);
 window.addEventListener('pagehide', stopListening);
@@ -627,6 +696,20 @@ if ('speechSynthesis' in window) {
 // ── Init ────────────────────────────────────
 document.getElementById('voiceToggle').classList.add('active');
 refreshProfile();
+restoreHistory();
+
+async function restoreHistory() {
+  try {
+    const resp = await fetch('/api/conversations/' + WEB_CONVERSATION + '?limit=60');
+    const { turns = [] } = await resp.json();
+    // Keep the page as it is if the user was faster and already asked something.
+    if (!turns.length || isStreaming || !messagesEl.querySelector('.empty-state')) return;
+    removeEmptyState();
+    for (const turn of turns) addMessage(turn.role === 'user' ? 'user' : 'jarvis', turn.content || '');
+  } catch {
+    // The empty start page still works.
+  }
+}
 
 // 快捷键: Ctrl+Space 启动语音输入
 document.addEventListener('keydown', (e) => {
@@ -637,32 +720,49 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ── Send Message ───────────────────────────
-async function sendMessage(fromVoice = false) {
-  const text = inputEl.value.trim();
+async function sendMessage(fromVoice = false, quickText = null) {
+  const text = (quickText ?? inputEl.value).trim();
   if (!text || isStreaming) return;
 
   stopListening();
   const generation = voiceGeneration;
   const resume = fromVoice && continuousVoice.checked && voiceEnabled;
-  inputEl.value = '';
+  if (quickText === null) inputEl.value = '';
   removeEmptyState();
   addMessage('user', text);
   isStreaming = true;
-  sendBtn.disabled = true;
+  sendBtn.textContent = '停止';
+  document.getElementById("openPlan").disabled = true;
+  const controller = new AbortController();
+  const requestId = window.jarvisChat.requestId();
+  activeReply = { controller, requestId };
 
   const jarvisMsg = addMessage('jarvis', '', true);
   const bubble = jarvisMsg.querySelector('.bubble');
   let fullText = '';
+  let textOnly = false;
+  let sources = [];
   try {
     const resp = await fetch('/api/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ message: text, conversation_id: WEB_CONVERSATION }),
+      body: JSON.stringify({ message: text, request_id: requestId, conversation_id: WEB_CONVERSATION }),
+      signal: controller.signal,
     });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
 
     for await (const [event, data] of window.jarvisChat.events(resp)) {
-      if (event === 'approval') {
+      if (event === 'meta') {
+        textOnly = Boolean(data.text_only);
+      } else if (event === 'status' && ['planning', 'aggregating'].includes(data.state)) {
+        bubble.classList.remove('typing');
+        bubble.textContent = data.state === 'planning' ? '正在执行本地任务…' : '正在汇总结果…';
+      } else if (event === 'status' && data.state?.startsWith('tool:') && !fullText) {
+        bubble.classList.remove('typing');
+        bubble.textContent = window.jarvisChat.toolStatus(data.state);
+      } else if (event === 'sources') {
+        sources = data.sources;
+      } else if (event === 'approval') {
         const allowed = confirm(data.detail || '是否允许本次操作？');
         await window.jarvisChat.decide(data, allowed);
       } else if (event === 'text' || event === 'done') {
@@ -678,18 +778,31 @@ async function sendMessage(fromVoice = false) {
       }
     }
   } catch (error) {
-    bubble.textContent = fullText ? fullText + '（连接已中断）' : '对话失败，' + error.message;
+    const reason = controller.signal.aborted ? '已停止' : '连接已中断';
+    bubble.textContent = fullText ? fullText + '（' + reason + '）'
+      : controller.signal.aborted ? reason : '对话失败，' + error.message;
     fullText = '';
   }
   bubble.classList.remove('typing');
+  if (fullText) window.jarvisChat.showSources(bubble, sources);
   isStreaming = false;
-  sendBtn.disabled = false;
+  activeReply = null;
+  sendBtn.textContent = '发送';
+  document.getElementById("openPlan").disabled = false;
   refreshProfile();
   inputEl.focus();
 
-  if (fullText && generation === voiceGeneration) {
+  if (!textOnly && fullText && generation === voiceGeneration) {
     speakText(fullText, resume ? () => resumeAfterSpeech(generation) : null);
   }
+}
+
+function stopReply() {
+  if (!activeReply) return;
+  const { controller, requestId } = activeReply;
+  controller.abort();
+  fetch('/api/chat/' + encodeURIComponent(requestId) + '/cancel?conversation_id=' + WEB_CONVERSATION,
+    { method: 'POST' }).catch(() => {});
 }
 
 // ── Helpers ─────────────────────────────────
@@ -717,9 +830,21 @@ function removeEmptyState() {
   if (empty) empty.remove();
 }
 
+function openPlan() {
+  if (isStreaming) return;
+  stopListening();
+  document.getElementById('planDialog').showModal();
+}
+
+function runPlan() {
+  const steps = document.getElementById('planSteps').value.trim();
+  if (!steps || isStreaming) return;
+  document.getElementById('planDialog').close();
+  return sendQuick('/plan ' + steps);
+}
+
 function sendQuick(text) {
-  inputEl.value = text;
-  sendMessage();
+  return sendMessage(false, text);
 }
 
 function escapeHtml(s) {
@@ -797,6 +922,25 @@ async function clearMemory() {
   }
   messagesEl.innerHTML = '<div class="empty-state"><div class="logo">JARVIS</div><div style="font-size:14px;">上下文已清除，开始新对话吧。</div></div>';
 }
+
+const checkReminders = jarvisReminders.start(reminder => {
+  const item = jarvisReminders.notice(reminder, () => item.remove());
+  document.getElementById('noticeStack').appendChild(item);
+  if (document.hidden) {
+    document.title = '(提醒) Jarvis';
+    jarvisReminders.notifySystem(reminder);
+  }
+}, {whileHidden: true});
+
+jarvisProactive.start(
+  () => !jarvisVision.isOpen() && !isStreaming && !recognition && !inputEl.value && !window.speechSynthesis?.speaking,
+  message => {
+    const item = document.createElement('div');
+    item.textContent = message;
+    document.getElementById('noticeStack').appendChild(item);
+    setTimeout(() => item.remove(), 10000);
+  }
+);
 </script>
 </body>
 </html>
