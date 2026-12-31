@@ -668,6 +668,7 @@
   .approval-actions .approve { color:#07131a; border-color:var(--cyan); background:var(--cyan); }
 </style>
 <link rel="stylesheet" href="/static/proactive.css">
+<link rel="stylesheet" href="/static/vision.css">
 </head>
 <body>
 
@@ -723,6 +724,7 @@
 <div class="hud hud-status">
   <div><span class="dot"></span> CORE ONLINE</div>
   <button class="voice-btn" id="voiceBtn" onclick="toggleVoice()">VOICE</button>
+  <button class="voice-btn" title="视觉助手" onclick="stopListening(); jarvisVision.open()">VISION</button>
   <button class="voice-btn" onclick="openSettings()">CONFIG</button>
 </div>
 
@@ -836,6 +838,7 @@
 </div>
 
 <script src="/static/chat-client.js"></script>
+<script src="/static/vision.js"></script>
 <script src="/static/proactive.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>
@@ -1925,6 +1928,7 @@ function toggleMic() {
 // stopping recognition, while keeping deliberate later presses toggleable.
 let lastMicHotkeyAt = -Infinity;
 function activateMicFromHotkey() {
+  if (jarvisVision.isOpen()) return;
   const now = performance.now();
   if (now - lastMicHotkeyAt < 1200) return;
   lastMicHotkeyAt = now;
@@ -3062,7 +3066,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 jarvisProactive.start(
-  () => currentState === STATE.IDLE && !document.getElementById('textInput').value &&
+  () => !jarvisVision.isOpen() && currentState === STATE.IDLE && !document.getElementById('textInput').value &&
     !document.getElementById('settingsOverlay').classList.contains('visible'),
   message => showNotification(message, 'info', 10000)
 );

@@ -19,6 +19,7 @@ from rich.live import Live
 from rich.text import Text
 
 from jarvis.llm import get_llm
+from jarvis.vision import parse_screen, screen_reply
 from jarvis.orchestrator import assistant_reply, route_intent
 from jarvis.persona import (
     build_system_prompt,
@@ -40,7 +41,7 @@ def print_banner():
     console.print(
         Panel.fit(
             "[bold cyan]J A R V I S[/bold cyan]\n"
-            "[dim]私人管家系统 v1.3[/dim]",
+            "[dim]私人管家系统 v1.4[/dim]",
             border_style="cyan",
             padding=(1, 3),
         )
@@ -57,6 +58,7 @@ def print_help():
   [cyan]/clear[/cyan]    清除短期记忆 (重新开始对话上下文)
   [cyan]/profile[/cyan]  查看我的长期画像
   [cyan]/forget K[/cyan] 删除指定画像，重名时使用 /forget --id ID
+  [cyan]/screen[/cyan]   确认后在本机识别屏幕，附问题时另行确认发送文字
   [cyan]/summary[/cyan]  查看今日提醒总结，也可输入 /summary 昨天
   [cyan]/habits[/cyan]   查看习惯建议和已确认的提醒
   [cyan]/agenda[/cyan]   查看今天的本机提醒，可指定明天、本周或日期
@@ -147,6 +149,21 @@ def run_cli(stream: bool = True, debug: bool = False):
             break
 
         if not user_input:
+            continue
+
+        screen = parse_screen(user_input)
+        if screen:
+            from jarvis.tools import resolve_tool_approval
+            for item in screen_reply(screen, Event(), str(uuid.uuid4())):
+                if isinstance(item, str):
+                    console.print(Text(item), soft_wrap=True)
+                elif item[0] == "__approval__":
+                    approval = item[1]
+                    try:
+                        allowed = console.input(approval["detail"] + " (y/N) ").strip().lower() == "y"
+                    except (EOFError, KeyboardInterrupt):
+                        allowed = False
+                    resolve_tool_approval(approval["approval_id"], allowed)
             continue
 
         task = route_intent(user_input)

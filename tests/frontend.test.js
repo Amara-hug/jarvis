@@ -534,3 +534,45 @@ test('proactive notices only poll while visible and idle, never using speech', a
   assert.deepEqual(calls, [['/api/proactive/check', 'POST']]);
   assert.deepEqual(displayed, ['每日总结']);
 });
+
+test('vision preview waits for confirmation and keeps text and image requests separate', async () => {
+  const {ctx} = page('index');
+  const dialog = element(), nodes = new Map(), posts = [];
+  dialog.querySelector = selector => {
+    if (!nodes.has(selector)) nodes.set(selector, element());
+    return nodes.get(selector);
+  };
+  dialog.setAttribute = dialog.showModal = () => {};
+  ctx.document.createElement = () => dialog;
+  const find = dialog.querySelector;
+  find('img').removeAttribute = () => {};
+  find('#visionAnswer').scrollIntoView = () => {};
+  ctx.fetch = async (url, options) => {
+    assert.equal(options.headers['X-Jarvis-Vision'], '1');
+    if (url.endsWith('/inspect')) {
+      return {ok: true, json: async () => ({preview:'pixels', text:'sensitive', text_enabled:true,
+        width:110, height:90, vision_host:'model.example'})};
+    }
+    posts.push(JSON.parse(options.body));
+    return {ok:true, json: async () => ({answer:'answer'})};
+  };
+  ctx.jarvisVision.open();
+  dialog.ondrop({preventDefault() {}, dataTransfer:{files:[{size:10}]}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(find('#visionOCR').value, 'sensitive');
+  find('#visionOCR').value = 'edited';
+  find('#visionQuestion').value = '问题';
+  find('#visionQuestion').oninput();
+  find('#askText').onclick();
+  find('#visionBack').onclick();
+  assert.deepEqual(posts, []);
+  find('#askText').onclick();
+  await find('#visionSend').onclick();
+  assert.deepEqual(posts[0], {question:'问题',confirmed:true,text:'edited'});
+  find('#askImage').onclick();
+  assert.match(find('#visionConfirm p').textContent, /model.example/);
+  await find('#visionSend').onclick();
+  assert.deepEqual(posts[1], {question:'问题',confirmed:true,image:'pixels',host:'model.example'});
+  dialog.onclose();
+  assert.equal(ctx.jarvisVision.isOpen(), false);
+});

@@ -101,6 +101,46 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 200)
         return events(result.text)
 
+    async def test_screen_approval_does_not_persist_ocr(self):
+        stream = (await server.chat(server.ChatRequest(
+            message="/screen", request_id="screen"
+        ), AsyncMock())).body_iterator
+        body = []
+        with patch("jarvis.vision.capture", return_value={"text": "secret", "width": 8, "height": 8}):
+            async for event in stream:
+                body.append(event)
+                kind, data = events(event)[0]
+                if kind == "approval":
+                    await self.client.post("/api/approvals/" + data["approval_id"], json={"approved": True})
+        self.assertIn("secret", events(body[-1])[0][1]["text"])
+        self.assertTrue(events(body[0])[0][1]["text_only"])
+        self.assertEqual(self.db.get_recent_conversation("default"), [])
+        self.llm.chat_with_tools.assert_not_called()
+        persona.extract_memories.assert_not_called()
+
+    async def test_vision_body_limits_and_explicit_consent(self):
+        headers = {"X-Jarvis-Vision": "1"}
+        resp = await self.client.post("/api/vision/inspect", content=b"fake")
+        self.assertEqual(resp.status_code, 403)
+        with patch("jarvis.vision.MAX_BYTES", 3):
+            resp = await self.client.post("/api/vision/inspect", content=b"fake", headers=headers)
+            self.assertEqual(resp.status_code, 413)
+        with patch("jarvis.vision.ask", return_value="已回答") as ask:
+            body = {"question": "问题", "text": "资料"}
+            resp = await self.client.post("/api/vision/ask", json=body, headers=headers)
+            self.assertEqual(resp.status_code, 403)
+            ask.assert_not_called()
+            body["confirmed"] = True
+            stale = {"confirmed": True, "image": "pixels", "question": "问题", "host": "old.invalid"}
+            resp = await self.client.post("/api/vision/ask", json=stale, headers=headers)
+            self.assertEqual(resp.status_code, 400)
+            ask.assert_not_called()
+            resp = await self.client.post("/api/vision/ask", json=body, headers=headers)
+            self.assertEqual(resp.json(), {"answer": "已回答"})
+            self.assertEqual(resp.headers["cache-control"], "no-store")
+            ask.assert_called_once_with("问题", text="资料", image="")
+        self.assertEqual(self.db.get_recent_conversation("default"), [])
+
     async def test_proactive_settings_and_decisions(self):
         initial = (await self.client.get("/api/proactive")).json()
         self.assertFalse(initial["habits_enabled"])

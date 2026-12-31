@@ -227,8 +227,13 @@ class LLMClient:
                 "tool_calls": tool_calls,
             })
 
-            # Execute tools (approval flow unchanged).
-            screenshot_messages = []
+            # Never feed screen data back into a tool-enabled request. A screen
+            # call owns the rest of the turn, even if the model requested other tools.
+            if any(call["function"]["name"] == "take_screenshot" for call in tool_calls):
+                from jarvis.vision import ScreenTask, screen_reply
+                yield from screen_reply(ScreenTask(), cancel_event, request_id or "chat", all_text)
+                return
+
             all_repeated = True
             for tool_call in tool_calls:
                 if cancelled():
@@ -276,7 +281,6 @@ class LLMClient:
                         )
                         if name in SIDE_EFFECT_TOOLS:
                             previous_results[fingerprint] = result
-                image_base64 = result.get("image_base64") if isinstance(result, dict) else None
                 tool_result = dict(result) if isinstance(result, dict) else {"result": result}
                 tool_result.pop("image_base64", None)
                 api_messages.append({
@@ -284,18 +288,6 @@ class LLMClient:
                     "tool_call_id": tool_call["id"],
                     "content": json.dumps(tool_result, ensure_ascii=False),
                 })
-                if image_base64:
-                    screenshot_messages.append({
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": "这是工具刚截取的屏幕。请结合工具结果回答用户。"},
-                            {"type": "image_url", "image_url": {
-                                "url": f"data:image/png;base64,{image_base64}"
-                            }},
-                        ],
-                    })
-
-            api_messages.extend(screenshot_messages)
 
             # Loop guard: every tool this round was already executed before.
             if all_repeated:

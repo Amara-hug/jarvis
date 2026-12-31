@@ -554,7 +554,7 @@ class ProactivityToggle:
 | **语音 TTS** | edge-tts (zh-CN-XiaoxiaoNeural) | 中文神经语音, 按句预取, rate +3% |
 | **语音 STT** | Sherpa-ONNX + Web Speech 降级 | 本地中英 KWS、Silero VAD、流式中文 CTC |
 | **桌面框架** | pywebview 6.x | 双窗口: 桌面宠物 (280x220 置顶无框) + 沉浸模式 (全屏无框) |
-| **桌面截图** | PIL ImageGrab | Base64编码, LLM多模态视觉识别 |
+| **桌面截图** | PIL ImageGrab、浏览器屏幕选择 | 本地 OCR，整图问答需单独授权 |
 | **剪贴板** | PowerShell (Get/Set-Clipboard) | 无窗口执行 |
 | **前端渲染** | Canvas 2D API | 粒子引擎 (宠物40粒 / 沉浸150粒) + 旋转光环 |
 | **配置管理** | Pydantic Settings + JSON | 环境变量 + RuntimeConfig (窗口位置持久化) |
@@ -670,6 +670,12 @@ JARVIS_PORT=8080 python -m jarvis
 
 三个界面共用 `proactive.js`。可见且空闲时请求 `POST /api/proactive/check`，后端通过 SQLite 事务和日期、事件键的联合主键限制重复通知。领取后窗口若意外关闭，通知可能未显示，不自动重发。关闭应用后无后台服务。
 
+### v1.4 视觉感知
+
+网页与沉浸模式共用 `vision.js`。图片通过 `POST /api/vision/inspect` 在本机校正方向、限制分辨率、清理元数据并识别中英文。用户确认后，`POST /api/vision/ask` 仅使用本次问题和选定的文字或预览图。整图服务与文字服务分别配置，禁用重定向和跨服务重试。视觉请求不带工具、历史或画像，响应禁止 HTTP 缓存。
+
+`/screen` 在普通路由前处理。截图工具与指令共享单次授权逻辑，截图只在本机转成文字。带问题的指令在发送识别文字前再次请求确认。截图相关回合不会进入聊天持久层、工具结果缓存或后台画像分析。模型发起截图后不执行同轮的其他工具。具体使用方法见 [README](README.md#v14-视觉助手)。
+
 ### Phase 1 — 单 Agent 贾维斯 (核心)
 
 **目标**: 一个能自然对话、有记忆的单 Agent 系统
@@ -718,8 +724,8 @@ JARVIS_PORT=8080 python -m jarvis
 
 - [x] 语音输入/输出(TTS/STT)
 - [x] 桌面端（采用 pywebview）
-- [ ] 视觉识别
-- [ ] 屏幕理解
+- [x] 视觉识别（本地 OCR 和可配置的整图问答）
+- [x] 单次屏幕理解和操作建议
 - [ ] 移动端 PWA
 
 ---

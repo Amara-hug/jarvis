@@ -408,6 +408,7 @@
   }
 </style>
 <link rel="stylesheet" href="/static/proactive.css">
+<link rel="stylesheet" href="/static/vision.css">
 </head>
 <body>
 
@@ -415,7 +416,7 @@
 <aside class="sidebar">
   <div class="sidebar-header">
     <h1>JARVIS</h1>
-    <div class="subtitle">私人管家系统 v1.3</div>
+    <div class="subtitle">私人管家系统 v1.4</div>
   </div>
 
   <div class="sidebar-section">
@@ -424,6 +425,7 @@
       <button class="btn" onclick="sendQuick('/agenda')" title="查看今天的本机提醒">今日日程</button>
       <button class="btn" onclick="sendQuick('/brief')" title="按下一条提醒查找本地资料">今日简报</button>
     </div>
+    <button class="btn" onclick="stopListening(); jarvisVision.open()">视觉助手</button>
     <button class="btn" onclick="jarvisProactive.open()">主动管家</button>
     <button class="btn" onclick="clearMemory()">清除对话上下文</button>
     <button class="btn danger" onclick="refreshProfile()">刷新用户画像</button>
@@ -475,6 +477,7 @@
 <div id="noticeStack" role="status"></div>
 
 <script src="/static/chat-client.js"></script>
+<script src="/static/vision.js"></script>
 <script src="/static/proactive.js"></script>
 <script>
 const WEB_CONVERSATION = 'default';
@@ -823,7 +826,7 @@ async function clearMemory() {
 }
 
 jarvisProactive.start(
-  () => !isStreaming && !recognition && !inputEl.value && !window.speechSynthesis?.speaking,
+  () => !jarvisVision.isOpen() && !isStreaming && !recognition && !inputEl.value && !window.speechSynthesis?.speaking,
   message => {
     const item = document.createElement('div');
     item.textContent = message;
