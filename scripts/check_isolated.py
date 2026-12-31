@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--speech", action="store_true", help="Also test installed local speech models")
+    parser.add_argument("--vision", action="store_true", help="Check local OCR on synthetic text")
     args = parser.parse_args()
     # Copy only application code, assets and tests. No runtime data or .env files.
     with tempfile.TemporaryDirectory(prefix="jarvis-check-") as folder:
@@ -46,6 +47,8 @@ def main():
         check(python, "-m", "unittest", "discover", "-s", "tests", "-v")
         check("node", "tests/check_frontend.js")
         check("node", "--test", "tests/frontend.test.js")
+        if args.vision:
+            check(python, "tests/check_vision.py")
         if args.speech:
             check(python, "tests/check_speech_server.py")
 

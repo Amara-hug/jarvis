@@ -48,7 +48,8 @@ def tool_requires_approval(name: str) -> bool:
 def create_tool_approval(name: str, arguments: dict, request_id: str) -> dict:
     approval_id = str(uuid.uuid4())
     labels = {
-        "take_screenshot": "查看当前屏幕内容",
+        "take_screenshot": "仅本次截取全屏，在本机识别文字。不会上传图片。",
+        "share_screen_text": "把问题和本次识别的全部文字发送给 DeepSeek？不发送图片。",
         "read_clipboard": "读取剪贴板内容",
         "write_clipboard": "修改剪贴板内容",
     }
@@ -390,25 +391,11 @@ def _get_system_info_handler() -> dict:
 
 
 def _take_screenshot_handler(region: str = "full") -> dict:
-    """Capture screen and return base64-encoded image data."""
-    try:
-        import base64
-        import io
-        from PIL import ImageGrab
-        img = ImageGrab.grab()
-        buf = io.BytesIO()
-        img.save(buf, format="PNG", optimize=True)
-        img_bytes = buf.getvalue()
-        img_b64 = base64.b64encode(img_bytes).decode("utf-8")
-        return {
-            "success": True,
-            "message": "屏幕截图已获取",
-            "image_base64": img_b64,
-            "width": img.width,
-            "height": img.height,
-        }
-    except Exception as e:
-        return {"success": False, "message": f"截图失败: {str(e)}"}
+    """Only return local OCR. Never put screenshot pixels into a tool result."""
+    if region != "full":
+        return {"success": False, "message": "仅支持全屏截图。"}
+    from jarvis.vision import capture
+    return capture()
 
 
 def _read_clipboard_handler() -> dict:
@@ -507,7 +494,7 @@ register(
 
 register(
     name="take_screenshot",
-    description="截取当前电脑屏幕，查看屏幕上显示的内容。当用户询问'屏幕上有什么'、'帮我看看这个'、'当前窗口是什么'时使用。",
+    description="经过用户确认后，仅在本机识别当前屏幕文字。该操作独占本轮回复，不能同时调用其他工具。当用户询问'屏幕上有什么'、'帮我看看这个'、'当前窗口是什么'时使用。",
     parameters={
         "type": "object",
         "properties": {
@@ -591,7 +578,7 @@ def execute_tool(name: str, arguments: dict, request_id: str | None = None,
     cache_key = None
     owner = True
     wait_event = None
-    if request_id and tool_call_id:
+    if request_id and tool_call_id and name != "take_screenshot":
         identity = arguments if name in SIDE_EFFECT_TOOLS else tool_call_id
         key_data = json.dumps([conversation_id, request_id, name, identity],
                               sort_keys=True, ensure_ascii=False, separators=(",", ":"))

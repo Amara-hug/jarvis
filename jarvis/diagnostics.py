@@ -112,6 +112,10 @@ def runtime_checks() -> dict:
     add("neural_tts", edge_version is not None,
         f"edge-tts {edge_version}; {config.TTS_VOICE}" if edge_version else "edge-tts 未安装")
 
+    ocr_version = _package_version("rapidocr-onnxruntime")
+    add("local_ocr", ocr_version is not None,
+        f"RapidOCR {ocr_version}" if ocr_version else "rapidocr-onnxruntime 未安装")
+
     webview_version = _package_version("pywebview")
     add("desktop_webview", webview_version is not None,
         f"pywebview {webview_version}" if webview_version else "pywebview 未安装")

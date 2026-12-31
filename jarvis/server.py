@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 
-from jarvis import proactive
+from jarvis import proactive, vision
 from jarvis.config import RuntimeConfig, config
 from jarvis.memory.long_term import long_term
 from jarvis.orchestrator import assistant_reply, route_intent
@@ -149,7 +149,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Jarvis", version="1.3.0", lifespan=lifespan)
+app = FastAPI(title="Jarvis", version="1.4.0", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):
@@ -181,7 +181,9 @@ def _run_reply(loop, queue, slots, cancel_event, task, **kwargs):
                 return
 
     try:
-        if task is not None:
+        if isinstance(task, vision.ScreenTask):
+            stream = vision.screen_reply(task, cancel_event, kwargs["request_id"])
+        elif task is not None:
             stream = assistant_reply(task, cancel_event, long_term, kwargs["conversation_id"])
         else:
             from jarvis.tools import TOOLS
@@ -260,14 +262,15 @@ async def chat(req: ChatRequest, http_request: Request):
                 yield _sse("done", json.dumps({"text": cached}))
                 return
 
-            task = route_intent(user_message)
+            task = vision.parse_screen(user_message) or route_intent(user_message)
+            private = isinstance(task, vision.ScreenTask)
             yield _sse("meta", json.dumps({"request_id": request_id, "text_only": task is not None}))
-            options = {"conversation_id": conversation_id}
+            options = {"conversation_id": conversation_id, "request_id": request_id}
             if task is None:
                 prompt, messages = await asyncio.to_thread(
                     _prepare_chat, conversation_id, user_message, emotion
                 )
-                options.update(system_prompt=prompt, messages=messages, request_id=request_id)
+                options.update(system_prompt=prompt, messages=messages)
             queue = asyncio.Queue()
             slots = threading.BoundedSemaphore(192)
             if not cancel_event.is_set():
@@ -299,6 +302,9 @@ async def chat(req: ChatRequest, http_request: Request):
                         record_metric("chat_first_text", request_started)
                         first_text = False
                     yield _sse("text", json.dumps({"text": payload}))
+                elif kind == "private":
+                    private = True
+                    yield _sse("meta", json.dumps({"request_id": request_id, "text_only": True}))
                 elif kind == "status":
                     yield _sse("status", json.dumps({"state": payload}))
                 elif kind in {"approval", "round"}:
@@ -308,6 +314,10 @@ async def chat(req: ChatRequest, http_request: Request):
                     yield _sse("error", json.dumps({"message": str(payload)}))
                     return
                 elif kind == "done":
+                    if private:
+                        outcome = "completed"
+                        yield _sse("done", json.dumps({"text": payload}))
+                        return
                     # Check cancellation before queuing the commit. A subsequent
                     # clear is serialized behind it on the same history executor.
                     await loop.run_in_executor(
@@ -534,6 +544,43 @@ async def update_settings(settings: SettingsUpdate):
     for key, value in updates.items():
         RuntimeConfig.set(key, value)
     return {"status": "ok", **(await get_settings())}
+
+
+_vision_slots = asyncio.Semaphore(2)
+
+
+@app.post("/api/vision/{action}")
+async def vision_request(action: Literal["inspect", "ask"], request: Request):
+    """Bound the body before parsing. Never put image data in validation errors."""
+    headers = {"Cache-Control": "no-store"}
+    if request.headers.get("x-jarvis-vision") != "1":
+        return JSONResponse({"message": "请从视觉面板操作。"}, status_code=403, headers=headers)
+    limit = vision.MAX_BYTES if action == "inspect" else 12 * 1024 * 1024
+    data = bytearray()
+    async for part in request.stream():
+        if len(data) + len(part) > limit:
+            return JSONResponse({"message": "图片过大，请裁剪后重试。"}, status_code=413, headers=headers)
+        data.extend(part)
+    try:
+        async with _vision_slots:
+            if action == "inspect":
+                result = await asyncio.to_thread(vision.inspect_image, bytes(data))
+            else:
+                try:
+                    body = json.loads(data)
+                except (ValueError, RecursionError):
+                    raise vision.VisionError("无效的视觉请求。") from None
+                if not isinstance(body, dict) or body.get("confirmed") is not True:
+                    return JSONResponse({"message": "请先确认发送。"}, status_code=403, headers=headers)
+                if body.get("image") and body.get("host") != vision.vision_host():
+                    raise vision.VisionError("视觉服务地址已变更，请重新选择图片并确认。")
+                answer = await asyncio.to_thread(
+                    vision.ask, body.get("question"), text=body.get("text", ""), image=body.get("image", "")
+                )
+                result = {"answer": answer}
+        return JSONResponse(result, headers=headers)
+    except vision.VisionError as exc:
+        return JSONResponse({"message": str(exc)}, status_code=400, headers=headers)
 
 
 class ProactiveSettings(BaseModel):

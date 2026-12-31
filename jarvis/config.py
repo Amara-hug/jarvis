@@ -19,6 +19,11 @@ class Config:
     DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com/v1"
 
+    # A separate, explicitly configured OpenAI-compatible multimodal endpoint.
+    VISION_MODEL = os.getenv("JARVIS_VISION_MODEL", "").strip()
+    VISION_BASE_URL = os.getenv("JARVIS_VISION_BASE_URL", "").strip()
+    VISION_API_KEY = os.getenv("JARVIS_VISION_API_KEY", "").strip()
+
     USER_NAME: str = os.getenv("JARVIS_USER_NAME", "主人")
 
     # LLM — DeepSeek 模型
