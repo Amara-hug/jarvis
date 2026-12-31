@@ -39,6 +39,8 @@ pip install -r requirements.txt
 python scripts/setup_local_speech.py
 ```
 
+从旧版本升级时也要重新运行第一条命令。下载很慢时，可在命令末尾加上国内镜像，例如 `-i https://mirrors.cloud.tencent.com/pypi/simple`。
+
 `setup_local_speech.py` 会把唤醒、中文流式识别、语音合成和 VAD 模型安装到
 `models/speech/`。如果尚未安装 Python 包，可以同时安装依赖。
 
