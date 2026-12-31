@@ -15,7 +15,9 @@ function element(canvas = {}) {
     },
     get firstElementChild() { return this.children[0]; },
     appendChild(node) { this.children.push(node); node.parentNode = this; },
-    replaceChildren() { this.children = []; },
+    append(...nodes) { nodes.forEach(node => this.appendChild(node)); },
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+    setAttribute(name, value) { this[name] = value; },
     remove() { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); },
     focus() {}, blur() {}, getContext() { return canvas; },
     addEventListener(type, fn) { this['on' + type] = fn; },
@@ -812,4 +814,232 @@ test('plan editor submits only the edited steps, keeps chat draft and stays sile
   assert.equal(input.value, '聊天草稿');
   assert.equal(bubble.textContent, '汇总完成');
   assert.deepEqual(callbacks, []);
+});
+
+// Answers reminder requests like the server and records what was asked.
+function reminderServer(ctx, answers = {}) {
+  const calls = [];
+  ctx.fetch = async (path, options = {}) => {
+    const method = options.method || 'GET';
+    calls.push([method, path, options.body ? JSON.parse(options.body) : null]);
+    const answer = answers[method + ' ' + path] ?? {};
+    return { ok: !answer.message, json: async () => answer };
+  };
+  return calls;
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('hidden windows leave reminders to the desktop app, a background tab offers to help', async () => {
+  for (const name of ['pet', 'immersive', 'index']) {
+    const { ctx } = page(name);
+    const calls = reminderServer(ctx);
+    ctx.document.hidden = true;
+    await vm.runInContext('checkReminders()', ctx);
+    assert.deepEqual(calls, name === 'index' ? [['POST', '/api/reminders/check', { visible: false }]] : []);
+    ctx.document.hidden = false;
+    await vm.runInContext('checkReminders()', ctx);
+    assert.deepEqual(calls.at(-1), ['POST', '/api/reminders/check', { visible: true }]);
+  }
+});
+
+test('a due reminder stays on every view until it is answered', async () => {
+  for (const [name, stack] of [['pet', 'petNotifStack'], ['immersive', 'notifStack'], ['index', 'noticeStack']]) {
+    const { ctx, byId } = page(name);
+    const calls = reminderServer(ctx, {
+      'POST /api/reminders/check': { reminders: [{ id: 'r1', message: '开会', text: '提醒：开会' }] },
+    });
+    ctx.speakText = ctx.playChime = ctx.updateNotifBadge = () => {};
+    await vm.runInContext('checkReminders()', ctx);
+    const find = node => node.className === 'reminder-notice' ? node : node.children.map(find).find(Boolean);
+    const [text, later, done] = find(byId(stack)).children;
+    assert.equal(text.textContent, '提醒：开会', name);
+    assert.deepEqual([later.textContent, done.textContent], ['10 分钟后', '知道了']);
+    await later.onclick();
+    assert.deepEqual(calls.at(-1), ['POST', '/api/reminders', { message: '开会', delay_minutes: 10 }], name);
+  }
+});
+
+test('passing messages never push out a reminder that waits for an answer', () => {
+  for (const [name, show, stack] of [['pet', 'showPetNotification', 'petNotifStack'], ['immersive', 'showNotification', 'notifStack']]) {
+    const { ctx, byId } = page(name);
+    const reminder = element();
+    ctx[show](reminder);
+    for (let i = 0; i < 8; i++) ctx[show]('状态 ' + i);
+    const items = byId(stack).children;
+    assert.equal(items[0].children[0], reminder, name);
+    assert.equal(items.at(-1).textContent, '状态 7', name);
+    assert.ok(items.length <= 5, name);
+  }
+});
+
+test('a reminder that could not be postponed remains visible and can be retried', async () => {
+  const { ctx } = page('index');
+  reminderServer(ctx, { 'POST /api/reminders': { message: '数据库忙。' } });
+  let closed = 0;
+  const [text, later, done] = ctx.jarvisReminders.notice({ message: '喝水', text: '提醒：喝水' }, () => closed++).children;
+  await later.onclick();
+  assert.equal(closed, 0);
+  assert.equal(later.disabled, false);
+  assert.match(text.textContent, /没有推迟成功/);
+  const calls = reminderServer(ctx);
+  done.onclick();
+  assert.deepEqual([closed, calls], [1, []]);
+});
+
+test('immersive view speaks a reminder only when nothing else is going on', async () => {
+  for (const [state, expected] of [['IDLE', ['提醒：开会']], ['LISTENING', []]]) {
+    const { ctx } = page('immersive');
+    const spoken = [];
+    ctx.speakText = text => spoken.push(text);
+    ctx.setState = () => {};
+    reminderServer(ctx, { 'POST /api/reminders/check': { reminders: [{ id: 'r1', message: '开会', text: '提醒：开会' }] } });
+    vm.runInContext('currentState = STATE.' + state, ctx);
+    await vm.runInContext('checkReminders()', ctx);
+    assert.deepEqual(spoken, expected);
+  }
+});
+
+test('reminder panel adds an item and asks twice before cancelling one', async () => {
+  const { ctx } = page('index');
+  const saved = { id: 'a/b', message: '周会', when: '明天 09:00', repeat: 'weekly', repeat_label: '每周四' };
+  const calls = reminderServer(ctx, {
+    'GET /api/reminders': { reminders: [saved], recent: [{ message: '<b>吃药</b>', when: '今天 08:00' }] },
+    'POST /api/reminders': { when: '明天 09:00' },
+  });
+  const nodes = new Map();
+  const dialog = Object.assign(element(), {
+    showModal() { this.shown = true; }, close() { this.shown = false; },
+    querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, element());
+      return nodes.get(selector);
+    },
+  });
+  const create = ctx.document.createElement;
+  ctx.document.createElement = tag => tag === 'dialog' ? dialog : create(tag);
+  const find = selector => dialog.querySelector(selector);
+
+  ctx.jarvisReminders.open();
+  await settle();
+  assert.ok(dialog.shown);
+  assert.match(find('#reminderAt').value, /^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
+  const [copy, cancel] = find('#reminderList').children[0].children;
+  assert.deepEqual(copy.children.map(node => node.textContent), ['周会', '明天 09:00 · 每周四']);
+  assert.equal(find('#reminderRecent').children[0].children[0].children[0].textContent, '<b>吃药</b>');
+
+  Object.assign(find('#reminderMessage'), { value: '交报告' });
+  Object.assign(find('#reminderAt'), { value: '2030-01-02T09:00' });
+  Object.assign(find('#reminderRepeat'), { value: 'monthly' });
+  find('form').onsubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(calls[1], ['POST', '/api/reminders', { message: '交报告', at: '2030-01-02T09:00', repeat: 'monthly' }]);
+  assert.equal(find('#reminderStatus').textContent, '已添加，明天 09:00 提醒');
+  assert.equal(find('#reminderMessage').value, '');
+
+  cancel.onclick();
+  await settle();
+  assert.equal(cancel.textContent, '停止重复');
+  assert.ok(calls.every(([method]) => method !== 'DELETE'));
+  cancel.onclick();
+  await settle();
+  assert.deepEqual(calls.at(-2), ['DELETE', '/api/reminders/a%2Fb', null]);
+});
+
+test('web stop button ends the reply on both sides and keeps what was already written', async () => {
+  const { ctx, input, callbacks } = webVoice();
+  const bubble = element(), button = ctx.document.getElementById('sendBtn');
+  const cancelled = [];
+  let sent;
+  ctx.addMessage = () => ({ querySelector: () => bubble });
+  ctx.fetch = async (path, options) => {
+    if (path !== '/api/chat') {
+      cancelled.push([options.method, path]);
+      return { ok: true };
+    }
+    sent = JSON.parse(options.body);
+    const encoder = new TextEncoder();
+    return { ok: true, body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: text\ndata: {"text":"第一段"}\n\n'));
+        options.signal.addEventListener('abort', () => controller.error(options.signal.reason));
+      },
+    }) };
+  };
+  input.value = '讲个故事';
+  const reply = ctx.sendMessage();
+  await settle();
+  assert.equal(button.textContent, '停止');
+  assert.equal(bubble.textContent, '第一段');
+  ctx.stopReply();
+  await reply;
+  assert.ok(sent.request_id);
+  assert.deepEqual(cancelled, [['POST', '/api/chat/' + sent.request_id + '/cancel?conversation_id=default']]);
+  assert.equal(bubble.textContent, '第一段（已停止）');
+  assert.equal(button.textContent, '发送');
+  assert.deepEqual(callbacks, []);
+  ctx.stopReply();
+  assert.equal(cancelled.length, 1);
+});
+
+test('web shows the previous conversation unless the user already started a new one', async () => {
+  for (const [started, expected] of [[false, [['user', '你好'], ['jarvis', '在的']]], [true, []]]) {
+    const { ctx } = page('index');
+    const shown = [];
+    ctx.document.getElementById('messages').querySelector = () => started ? null : element();
+    ctx.addMessage = (role, text) => shown.push([role, text]);
+    ctx.removeEmptyState = () => {};
+    ctx.fetch = async () => ({ ok: true, json: async () => ({
+      turns: [{ role: 'user', content: '你好' }, { role: 'assistant', content: '在的' }],
+    }) });
+    await ctx.restoreHistory();
+    assert.deepEqual(shown, expected);
+  }
+});
+
+test('web lookup shows its progress and links only to ordinary web addresses', async () => {
+  const { ctx, input } = webVoice();
+  const bubble = element(), progress = [];
+  Object.defineProperty(bubble, 'textContent', {
+    get() { return this.text; }, set(text) { this.text = text; progress.push(text); },
+  });
+  ctx.addMessage = () => ({ querySelector: () => bubble });
+  ctx.fetch = async () => stream(
+    'event: status\ndata: {"state":"tool:web_lookup"}\n\nevent: status\ndata: {"state":"tool:new_tool"}\n\n' +
+    'event: text\ndata: {"text":"晴"}\n\n' +
+    'event: sources\ndata: {"sources":[{"title":"天气网","url":"https://weather.example/today"},' +
+    '{"title":"点我","url":"javascript:alert(1)"},{"title":"文件","url":"file:///C:/a.txt"},{"url":"http://b.example"}]}\n\n' +
+    'event: done\ndata: {"text":"晴"}\n\n');
+  input.value = '今天天气';
+  await ctx.sendMessage();
+  assert.deepEqual(progress, ['正在联网查询…', '正在执行 new_tool…', '晴', '晴']);
+  assert.deepEqual(bubble.children[0].children.map(link => [link.href, link.textContent, link.rel]), [
+    ['https://weather.example/today', '天气网', 'noopener noreferrer'],
+    ['http://b.example', 'http://b.example', 'noopener noreferrer'],
+  ]);
+});
+
+test('immersive status panel shows measured values and admits what it does not know', async () => {
+  const { ctx, byId } = page('immersive');
+  const read = () => ['metricCpu', 'metricMemory', 'metricModel', 'metricVoice'].map(id =>
+    byId(id).textContent + (byId(id).classList.contains('warn') ? ' !' : ''));
+  const answer = data => { ctx.fetch = async () => ({ ok: true, json: async () => data }); };
+  answer({ cpu: 12, memory: 93, model: 'deepseek-v4-pro', voice: 'local' });
+  await ctx.updateSystemStatus();
+  assert.deepEqual(read(), ['12%', '93% !', 'deepseek-v4-pro', 'LOCAL']);
+  answer({ model: '', voice: 'none' });
+  await ctx.updateSystemStatus();
+  assert.deepEqual(read(), ['--', '--', 'NO API KEY !', 'UNAVAILABLE !']);
+  ctx.fetch = async () => { throw new Error('offline'); };
+  await ctx.updateSystemStatus();
+  assert.deepEqual(read(), ['--', '--', '--', '--']);
+});
+
+test('pet chimes on the full hour in the daytime only, and never when muted or busy', () => {
+  const { ctx } = page('pet');
+  const allowed = (hour, minute, setup = '') =>
+    vm.runInContext(`voiceEnabled = true; currentState = STATE.IDLE; ${setup}; chimeAllowed(new Date(2030, 0, 2, ${hour}, ${minute}))`, ctx);
+  assert.deepEqual([7, 8, 21, 22, 0].map(hour => allowed(hour, 0)), [false, true, true, false, false]);
+  assert.equal(allowed(10, 7), false);
+  assert.equal(allowed(10, 0, 'voiceEnabled = false'), false);
+  assert.equal(allowed(10, 0, 'currentState = STATE.LISTENING'), false);
 });

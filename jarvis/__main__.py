@@ -7,8 +7,10 @@ import time
 import webbrowser
 
 
+from jarvis.config import config
+
 HOST = "127.0.0.1"
-PORT = 8800
+PORT = config.PORT
 
 
 def bind_server_socket(port: int = PORT, host: str = HOST) -> socket.socket:
@@ -20,7 +22,9 @@ def bind_server_socket(port: int = PORT, host: str = HOST) -> socket.socket:
         listener.bind((host, port))
     except OSError as exc:
         listener.close()
-        raise SystemExit(f"无法监听 {host}:{port}，请检查端口是否被占用。{exc}") from exc
+        raise SystemExit(
+            f"无法监听 {host}:{port}，请检查 Jarvis 是否已在运行，或端口是否被其他程序占用。{exc}"
+        ) from exc
     return listener
 
 

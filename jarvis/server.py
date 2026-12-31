@@ -21,9 +21,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 
-from jarvis import proactive, vision
+from jarvis import __version__, proactive, vision
 from jarvis.config import RuntimeConfig, config
+from jarvis.local_only import LocalOnly
 from jarvis.memory.long_term import long_term
+from jarvis.reminders import DAY, ReminderError, due_text, plan, repeat_label, when_text
 from jarvis.orchestrator import assistant_reply, route_intent
 from jarvis.diagnostics import configure_logging, record_metric, runtime_checks
 
@@ -113,7 +115,9 @@ def _load_html(name: str) -> str:
     """Serve HTML from an in-memory cache instead of disk on every request."""
     content = _html_cache.get(name)
     if content is None:
-        content = (WEB_DIR / name).read_text(encoding="utf-8")
+        content = (WEB_DIR / name).read_text(encoding="utf-8").replace("{{version}}", __version__)
+        # A browser must not combine a new page with scripts it cached from an older version.
+        content = re.sub(r'(="/static/[\w.-]+)"', rf'\1?v={__version__}"', content)
         _html_cache[name] = content
     return content
 
@@ -149,7 +153,8 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Jarvis", version="1.6.0", lifespan=lifespan)
+app = FastAPI(title="Jarvis", version=__version__, lifespan=lifespan)
+app.add_middleware(LocalOnly)
 
 
 class ChatRequest(BaseModel):
@@ -186,9 +191,11 @@ def _run_reply(loop, queue, slots, cancel_event, task, **kwargs):
         elif task is not None:
             stream = assistant_reply(task, cancel_event, long_term, kwargs["conversation_id"])
         else:
-            from jarvis.tools import TOOLS
+            from jarvis.tools import available_tools
             from jarvis.llm import get_llm
-            stream = get_llm().chat_with_tools(tools=TOOLS, cancel_event=cancel_event, **kwargs)
+            stream = get_llm().chat_with_tools(
+                tools=available_tools(), cancel_event=cancel_event, **kwargs
+            )
         chunks = []
         for chunk in stream:
             if isinstance(chunk, tuple):
@@ -203,7 +210,8 @@ def _run_reply(loop, queue, slots, cancel_event, task, **kwargs):
         send("done", "".join(chunks))
     except Exception as exc:
         if not cancel_event.is_set():
-            send("error", str(exc))
+            from jarvis.llm import friendly_error
+            send("error", friendly_error(exc))
 
 
 def _idle_limit(kind, payload):
@@ -309,6 +317,8 @@ async def chat(req: ChatRequest, http_request: Request):
                     yield _sse("status", json.dumps({"state": payload}))
                 elif kind in {"approval", "round"}:
                     yield _sse(kind, json.dumps(payload, ensure_ascii=False))
+                elif kind == "sources":
+                    yield _sse(kind, json.dumps({"sources": payload}, ensure_ascii=False))
                 elif kind == "error":
                     outcome = "failed"
                     yield _sse("error", json.dumps({"message": str(payload)}))
@@ -446,7 +456,18 @@ async def get_conversation(conversation_id: str, limit: int = 80):
 @app.get("/api/health")
 async def health():
     # This endpoint gates the first desktop paint, so keep it allocation-light.
-    return {"status": "ok", "api_configured": bool(config.DEEPSEEK_API_KEY)}
+    return {"status": "ok", "version": __version__,
+            "api_configured": bool(config.DEEPSEEK_API_KEY)}
+
+
+@app.get("/api/system")
+async def system_status():
+    """Measured values for the status panel instead of decoration."""
+    from jarvis.system_info import usage
+    from jarvis.tts import voice_engine
+
+    return {**await asyncio.to_thread(usage), "voice": await asyncio.to_thread(voice_engine),
+            "model": config.CORE_MODEL if config.DEEPSEEK_API_KEY else ""}
 
 
 @app.get("/api/diagnostics")
@@ -617,24 +638,103 @@ async def check_proactive():
     return {"notices": await asyncio.to_thread(proactive.poll, long_term)}
 
 
-@app.get("/api/reminders/check")
-async def check_reminders():
-    """Check for due reminders. Polled by frontend."""
-    due = await asyncio.to_thread(long_term.get_due_reminders, time.time())
-    return {"reminders": due}
+class NewReminder(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
+    at: str = Field(default="", max_length=32)
+    # Used by "remind me again" on a notice, where no exact time is needed.
+    delay_minutes: int | None = Field(default=None, ge=1, le=24 * 60)
+    repeat: Literal["", "daily", "weekdays", "weekly", "monthly"] = ""
+
+
+class ReminderPoll(BaseModel):
+    visible: bool = True
+
+
+class ReminderDesk:
+    """Hands each due reminder to one place where the user can see it."""
+
+    SILENT_SECONDS = 40  # Visible pages ask every 15 seconds.
+
+    def __init__(self):
+        self.last_visible_poll = time.monotonic()
+        # Set by the desktop app, which can show system notifications.
+        self.on_due = None
+
+    def _unattended(self) -> bool:
+        return time.monotonic() - self.last_visible_poll > self.SILENT_SECONDS
+
+    def _take(self, visible: bool) -> list[dict]:
+        now = time.time()
+        due = [{**row, "text": due_text(row, now)} for row in long_term.get_due_reminders(now)]
+        if due and self.on_due:
+            try:
+                self.on_due(due, visible)
+            except Exception:
+                logger.exception("Desktop reminder notification failed")
+        return due
+
+    def for_page(self, visible: bool) -> list[dict]:
+        if visible:
+            self.last_visible_poll = time.monotonic()
+            return self._take(True)
+        # A browser tab in the background is the last resort of the web version.
+        return self._take(False) if self.on_due is None and self._unattended() else []
+
+    def for_desktop(self) -> list[dict]:
+        return self._take(False) if self._unattended() else []
+
+
+reminder_desk = ReminderDesk()
+
+
+def _reminder_view(row: dict, now: float) -> dict:
+    return {**row, "when": when_text(row["fire_at"], now),
+            "repeat_label": repeat_label(row["repeat"], row["fire_at"])}
+
+
+@app.post("/api/reminders/check")
+async def check_reminders(poll: ReminderPoll | None = None):
+    """Claim due reminders. Each one is delivered once, to the first visible page that asks."""
+    visible = poll.visible if poll else True
+    return {"reminders": await asyncio.to_thread(reminder_desk.for_page, visible)}
 
 
 @app.get("/api/reminders")
 async def list_reminders():
-    pending = long_term.list_reminders("pending")
-    return {"reminders": pending, "count": len(pending)}
+    def read():
+        now = time.time()
+        return ([_reminder_view(row, now) for row in long_term.list_reminders("pending")],
+                [_reminder_view(row, now) for row in long_term.recent_reminders(now - 7 * DAY)])
+
+    pending, recent = await asyncio.to_thread(read)
+    return {"reminders": pending, "recent": recent, "count": len(pending)}
+
+
+@app.post("/api/reminders")
+async def add_reminder(reminder: NewReminder):
+    message = " ".join(reminder.message.split())
+    if not message:
+        return JSONResponse({"message": "请填写提醒内容。"}, status_code=400)
+    now = time.time()
+    if reminder.delay_minutes:
+        fire_at, repeat = now + reminder.delay_minutes * 60, ""
+    else:
+        try:
+            fire_at, repeat = plan(reminder.at, reminder.repeat, now)
+        except ReminderError as exc:
+            return JSONResponse({"message": str(exc)}, status_code=400)
+    reminder_id = await asyncio.to_thread(long_term.create_reminder, message, fire_at, repeat)
+    return _reminder_view(
+        {"id": reminder_id, "message": message, "fire_at": fire_at, "repeat": repeat}, now
+    )
 
 
 @app.delete("/api/reminders/{reminder_id}")
 async def cancel_reminder(reminder_id: str):
-    if long_term.cancel_reminder(reminder_id):
-        return {"status": "ok"}
-    return {"status": "not_found"}
+    if not await asyncio.to_thread(long_term.cancel_reminder, reminder_id):
+        return JSONResponse({"status": "not_found", "message": "这条提醒已触发或已取消。"},
+                            status_code=404)
+    return {"status": "ok"}
 
 
 @app.post("/api/tts")
@@ -699,5 +799,14 @@ async def index():
     return _load_html("index.html")
 
 
+class _PageFiles(StaticFiles):
+    """Ask the browser to check for changes, so edits show up on the next load."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 if (WEB_DIR).exists():
-    app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+    app.mount("/static", _PageFiles(directory=str(WEB_DIR)), name="static")

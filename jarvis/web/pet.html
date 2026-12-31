@@ -162,6 +162,13 @@
     white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* Two reminders fit into the small window. More can be reached by scrolling. */
+  .pet-notif-stack:has(.interactive) { max-height: calc(100vh - 30px); overflow-y: auto; scrollbar-width: none; }
+  .pet-notif-item.interactive {
+    flex-shrink: 0; width: 224px; max-width: none; white-space: normal; pointer-events: auto;
+    font-size: 11px; line-height: 1.4; padding: 6px 9px;
+  }
+  .pet-notif-item.interactive button { padding: 1px 8px; }
   .pet-notif-item.removing { opacity: 0; transform: translateY(-8px); transition: opacity 0.25s, transform 0.25s; }
   .pet-notif-badge {
     position: fixed; top: 4px; right: 24px;
@@ -249,6 +256,7 @@
   .pet-approval-actions button { padding:5px 9px; color:var(--cyan); border:1px solid rgba(91,226,255,.24); background:rgba(10,45,62,.48); font:7px Consolas,monospace; cursor:pointer; }
   .pet-approval-actions .approve { color:#041018; background:var(--cyan); border-color:var(--cyan); }
 </style>
+<link rel="stylesheet" href="/static/reminders.css">
 </head>
 <body>
 
@@ -297,6 +305,7 @@
 
 <script src="/static/chat-client.js"></script>
 <script src="/static/proactive.js"></script>
+<script src="/static/reminders.js"></script>
 <script src="/static/render-engine.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>
@@ -577,7 +586,7 @@ function updatePetStatus(status, round) {
       if (status && status.startsWith('tool:')) {
         const name = status.slice(5);
         stateLabel.textContent = 'EXEC: ' + name.toUpperCase();
-        showPetText('正在执行: ' + name);
+        showPetText(window.jarvisChat.toolStatus(status));
       } else if (status) {
         stateLabel.textContent = status.toUpperCase();
       }
@@ -598,6 +607,8 @@ function playChime() {
     osc.frequency.linearRampToValueAtTime(1320, audioCtx.currentTime + 0.1);
     gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+    // Browsers only allow a few open audio contexts at a time.
+    osc.onended = () => audioCtx.close();
     osc.start(audioCtx.currentTime);
     osc.stop(audioCtx.currentTime + 0.35);
   } catch (e) {}
@@ -1563,13 +1574,20 @@ function showPetNotification(msg, duration = 3000) {
   const stack = document.getElementById('petNotifStack');
   if (!stack) return;
   while (stack.children.length >= 3) {
-    const oldest = stack.firstElementChild;
+    // Reminders wait for an answer, so passing messages make room first.
+    const items = Array.from(stack.children);
+    const oldest = items.find(node => !node.classList.contains('interactive')) || items[0];
     clearTimeout(oldest._timer);
     oldest.remove();
   }
   const item = document.createElement('div');
   item.className = 'pet-notif-item';
-  item.textContent = msg;
+  if (typeof msg === 'string') {
+    item.textContent = msg;
+  } else {
+    item.classList.add('interactive');
+    item.appendChild(msg);
+  }
   stack.appendChild(item);
   updateNotifBadge();
   const timer = setTimeout(() => {
@@ -1577,6 +1595,7 @@ function showPetNotification(msg, duration = 3000) {
     setTimeout(() => { if (item.parentNode) item.remove(); updateNotifBadge(); }, 250);
   }, duration);
   item._timer = timer;
+  return item;
 }
 
 function updateNotifBadge() {
@@ -1780,30 +1799,32 @@ setTimeout(() => {
 }, 50);
 
 // ── Hourly chime ────────────────────────────
+function chimeAllowed(now) {
+  // After the computer slept, an overdue timer fires at some odd minute. Stay silent then.
+  return now.getMinutes() === 0 && now.getHours() >= 8 && now.getHours() < 22 &&
+    voiceEnabled && currentState === STATE.IDLE;
+}
+
 function scheduleHourlyChime() {
   const now = new Date();
   const msToNextHour = (60 - now.getMinutes()) * 60000 - now.getSeconds() * 1000 - now.getMilliseconds();
   setTimeout(() => {
-    if (currentState === STATE.IDLE) playChime();
-    setInterval(() => { if (currentState === STATE.IDLE) playChime(); }, 3600000);
+    if (chimeAllowed(new Date())) playChime();
+    scheduleHourlyChime();
   }, msToNextHour);
 }
 scheduleHourlyChime();
 
 // ── Reminder polling ────────────────────────
-async function checkReminders() {
-  if (document.hidden) return;
-  try {
-    const resp = await fetch('/api/reminders/check');
-    if (!resp.ok) return;
-    const data = await resp.json();
-    for (const r of (data.reminders || [])) {
-      showPetNotification('提醒: ' + r.message, 8000);
-      playChime();
-    }
-  } catch (e) {}
-}
-setInterval(checkReminders, 15000);
+// While the pet is hidden, the desktop app shows a system notification instead.
+const checkReminders = jarvisReminders.start(reminder => {
+  const item = showPetNotification(jarvisReminders.notice(reminder, () => {
+    clearTimeout(item._timer);
+    item.remove();
+    updateNotifBadge();
+  }), 600000);
+  playChime();
+});
 checkServerHealth();
 setInterval(checkServerHealth, 15000);
 

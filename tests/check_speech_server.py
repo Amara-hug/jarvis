@@ -16,11 +16,12 @@ from jarvis.config import config
 from jarvis.server import app
 
 
-client = TestClient(app)
+client = TestClient(app, base_url="http://127.0.0.1:8800")
+SOCKET = "ws://127.0.0.1:8800/api/speech/ws?mode=command"
 status = client.get("/api/speech/status").json()
 assert status["available"], status
 
-with client.websocket_connect("/api/speech/ws?mode=command") as socket:
+with client.websocket_connect(SOCKET) as socket:
     ready = socket.receive_json()
     assert ready == {"type": "ready", "mode": "command"}, ready
     socket.send_bytes(np.zeros(4096, dtype=np.float32).tobytes())
@@ -46,7 +47,7 @@ if checks["local_tts"]["ok"]:
             np.arange(0, len(pcm), wav.getframerate() / 16000),
             np.arange(len(pcm)), pcm,
         ).astype(np.float32)
-    with client.websocket_connect("/api/speech/ws?mode=command") as socket:
+    with client.websocket_connect(SOCKET) as socket:
         assert socket.receive_json()["type"] == "ready"
         for pos in range(0, len(samples), 1365):
             socket.send_bytes(samples[pos:pos + 1365].tobytes())

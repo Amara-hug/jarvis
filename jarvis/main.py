@@ -1,38 +1,48 @@
 """
-Jarvis CLI — 对话和知识库。
+Jarvis CLI — 对话、工具和知识库。
 
 用法:
     python -m jarvis.main
-    python -m jarvis.main --stream   (流式输出)
-    python -m jarvis.main --debug    (显示调试信息)
+    python -m jarvis.main --no-stream   (完整生成后再显示)
+    python -m jarvis.main --debug       (显示调试信息)
 """
 
-import sys
-import uuid
 import argparse
+import logging
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from threading import Event
 
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
-from rich.live import Live
 from rich.text import Text
 
-from jarvis.llm import get_llm
-from jarvis.vision import parse_screen, screen_reply
-from jarvis.orchestrator import assistant_reply, route_intent
-from jarvis.persona import (
-    build_system_prompt,
-    detect_emotion,
-    extract_memories,
-    save_extracted_memories,
-)
-from jarvis.memory.short_term import get_short_term
-short_term = get_short_term()
-from jarvis.memory.long_term import long_term
+from jarvis import __version__
 from jarvis.config import config
+from jarvis.llm import friendly_error, get_llm
+from jarvis.memory.long_term import estimate_token_count, long_term
+from jarvis.memory.short_term import get_short_term
+from jarvis.orchestrator import assistant_reply, route_intent
+from jarvis.persona import build_system_prompt, extract_memories, save_extracted_memories
+from jarvis.reminders import due_text
+from jarvis.tools import TOOL_LABELS, available_tools, resolve_tool_approval
+from jarvis.vision import parse_screen, screen_reply
 
+logger = logging.getLogger(__name__)
+short_term = get_short_term()
 console = Console()
+# Learning from a finished exchange must not delay the next prompt.
+_background = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-cli")
+_MOODS = {"tired": "😴", "stressed": "😰", "neutral": "😶", "excited": "😄", "sad": "😢"}
+
+
+@dataclass
+class Session:
+    conversation_id: str
+    emotion: str = "neutral"
 
 
 def print_banner():
@@ -41,34 +51,35 @@ def print_banner():
     console.print(
         Panel.fit(
             "[bold cyan]J A R V I S[/bold cyan]\n"
-            "[dim]私人管家系统 v1.6[/dim]",
+            f"[dim]私人管家系统 v{__version__}[/dim]",
             border_style="cyan",
             padding=(1, 3),
         )
     )
     console.print(
-        "[dim]输入 /help 查看命令  |  /exit 退出  |  直接输入开始对话[/dim]\n"
+        "[dim]输入 /help 查看命令  |  /exit 退出  |  Ctrl+C 停止当前回复[/dim]\n"
     )
 
 
 def print_help():
     console.print("""
 [bold]可用命令:[/bold]
-  [cyan]/exit[/cyan]     退出
-  [cyan]/clear[/cyan]    清除短期记忆 (重新开始对话上下文)
-  [cyan]/profile[/cyan]  查看我的长期画像
-  [cyan]/forget K[/cyan] 删除指定画像，重名时使用 /forget --id ID
-  [cyan]/screen[/cyan]   确认后在本机识别屏幕，附问题时另行确认发送文字
-  [cyan]/summary[/cyan]  查看今日提醒总结，也可输入 /summary 昨天
-  [cyan]/habits[/cyan]   查看习惯建议和已确认的提醒
-  [cyan]/plan[/cyan]     编排本地任务，例如 /plan 昨日总结，明天的简报
-  [cyan]/agenda[/cyan]   查看今天的本机提醒，可指定明天、本周或日期
-  [cyan]/brief[/cyan]    整理日程和本地资料，例如 /brief 明天 项目评审
-  [cyan]/kb[/cyan]       查看知识库，/kb 关键词 在本地查原文
-  [cyan]/kb ask[/cyan]   将问题和匹配原文发给 DeepSeek 归纳
-  [cyan]/mood[/cyan]     切换情绪检测显示
+  [cyan]/exit[/cyan]      退出
+  [cyan]/clear[/cyan]     清除短期记忆 (重新开始对话上下文)
+  [cyan]/profile[/cyan]   查看我的长期画像
+  [cyan]/forget K[/cyan]  删除指定画像，重名时使用 /forget --id ID
+  [cyan]/screen[/cyan]    确认后在本机识别屏幕，附问题时另行确认发送文字
+  [cyan]/reminders[/cyan] 查看全部待提醒事项。直接说“明天八点提醒我开会”可以新增
+  [cyan]/summary[/cyan]   查看今日提醒总结，也可输入 /summary 昨天
+  [cyan]/habits[/cyan]    查看习惯建议和已确认的提醒
+  [cyan]/plan[/cyan]      编排本地任务，例如 /plan 昨日总结，明天的简报
+  [cyan]/agenda[/cyan]    查看今天的本机提醒，可指定明天、本周或日期
+  [cyan]/brief[/cyan]     整理日程和本地资料，例如 /brief 明天 项目评审
+  [cyan]/kb[/cyan]        查看知识库，/kb 关键词 在本地查原文
+  [cyan]/kb ask[/cyan]    将问题和匹配原文发给 DeepSeek 归纳
+  [cyan]/mood[/cyan]      切换情绪检测显示
 """.strip())
-    console.print()
+    console.print("[dim]到时的提醒会在下一次出现输入提示时显示。[/dim]\n")
 
 
 def show_profile():
@@ -85,10 +96,10 @@ def show_profile():
         w = calculate_weight(p)
         stage = get_decay_stage(w)
         icon = {"active": "●", "dormant": "○", "fuzzy": "~", "archived": "·"}.get(stage, "?")
-        table_data.append(
-            f"  {icon} [bold]{p['category']}/{p['key']}[/bold]: {p['value']} "
-            f"[dim](γ:{p['confidence']:.0%} w:{w:.2f})[/dim]"
-        )
+        table_data.append(Text.assemble(
+            f"  {icon} ", (f"{p['category']}/{p['key']}", "bold"), f": {p['value']} ",
+            (f"(γ:{p['confidence']:.0%} w:{w:.2f})", "dim"),
+        ))
 
     console.print(f"\n[bold]📋 你的长期画像 ({len(profiles)} 条):[/bold]")
     for line in table_data:
@@ -96,29 +107,17 @@ def show_profile():
     console.print()
 
 
-def stream_response(system_prompt: str, messages: list[dict]) -> str:
-    """流式输出 Jarvis 的回复."""
-    full_text = ""
-
-    with Live(Text("", style="cyan"), refresh_per_second=20, transient=False) as live:
-        for chunk in get_llm().chat(
-            system_prompt=system_prompt,
-            messages=messages,
-        ):
-            if isinstance(chunk, tuple) and chunk[0] == "__done__":
-                full_text = chunk[1]
-                break
-            full_text += chunk
-            live.update(Text(full_text, style="cyan"))
-
-    return full_text
+def show_due_reminders():
+    now = time.time()
+    for row in long_term.get_due_reminders(now):
+        console.print(Text(due_text(row, now), style="bold yellow"))
 
 
 def handle_forget(args: str):
     """处理 /forget 命令."""
     key = args.strip()
     if not key:
-        console.print("[dim]用法: /forget <画像key>[/dim]")
+        console.print("用法: /forget 画像名称", style="dim")
         return
 
     if key.startswith("--id "):
@@ -134,15 +133,95 @@ def handle_forget(args: str):
         console.print("已删除该画像。" if status == "ok" else "没有找到该画像。")
 
 
+def ask_approval(approval: dict):
+    """Any answer other than y, including Ctrl+C, is a refusal."""
+    try:
+        answer = console.input(Text(f"\n{approval['detail']} (y/N) ", style="yellow"))
+        allowed = answer.strip().lower() == "y"
+    except (EOFError, KeyboardInterrupt):
+        allowed = False
+    resolve_tool_approval(approval["approval_id"], allowed)
+
+
+def show_reply(events, stream: bool = True) -> str | None:
+    """Print a reply as it arrives. Every local and online reply uses the same events."""
+    parts, sources, final = [], [], None
+    for item in events:
+        if isinstance(item, str):
+            parts.append(item)
+            if stream:
+                console.print(Text(item), end="", soft_wrap=True)
+            continue
+        kind, value = item
+        if kind == "__approval__":
+            ask_approval(value)
+        elif kind == "__sources__":
+            sources = value
+        elif kind == "__status__" and value.startswith("tool:"):
+            console.print(Text(f"（{TOOL_LABELS.get(value[5:], value[5:])}）", style="dim"))
+        elif kind == "__done__":
+            final = value
+        elif kind == "__cancelled__":
+            return None
+    text = final if final is not None else "".join(parts)
+    if not stream:
+        console.print(Markdown(text))
+    console.print()
+    for source in sources:
+        console.print(Text(f"来源：{source['title']}  {source['url']}", style="dim"), soft_wrap=True)
+    return text
+
+
+def run_reply(make_events, stream: bool = True) -> str | None:
+    """Ctrl+C stops this reply only. Returns None when there is nothing to remember."""
+    cancel = Event()
+    console.print("[bold cyan]Jarvis[/bold cyan]")
+    try:
+        return show_reply(make_events(cancel), stream)
+    except KeyboardInterrupt:
+        cancel.set()
+        console.print("\n[dim]已停止。[/dim]")
+    except Exception as exc:
+        console.print(Text("\n" + friendly_error(exc), style="red"))
+    return None
+
+
+def fit_history(messages: list[dict], budget: int) -> list[dict]:
+    """Keep the most recent exchanges that fit. Drop whole exchanges only."""
+    kept: list[dict] = []
+    for start in range(len(messages) - 2, -1, -2):
+        pair = messages[start:start + 2]
+        budget -= sum(estimate_token_count(m["content"]) for m in pair)
+        if budget < 0:
+            break
+        kept[:0] = pair
+    return kept
+
+
+def learn(session: Session, user_input: str, response: str, revision: int, debug: bool):
+    """One model call finds both the mood and lasting facts."""
+    result = extract_memories(user_input, response)
+    session.emotion = result.get("detected", "neutral")
+    try:
+        save_extracted_memories(result, session.conversation_id, revision=revision)
+    except Exception:
+        logger.exception("Saving the learned facts failed")
+        return
+    if debug:
+        for e in result["extractions"]:
+            console.print(Text(f"💾 记住: {e['category']}/{e['key']} = {e['value']}", style="dim"))
+
+
 def run_cli(stream: bool = True, debug: bool = False):
     """主交互循环."""
     print_banner()
 
-    conversation_id = str(uuid.uuid4())
+    session = Session(str(uuid.uuid4()))
     messages: list[dict] = []
     show_emotion = False
 
     while True:
+        show_due_reminders()
         try:
             user_input = console.input("[bold green]你:[/bold green] ").strip()
         except (KeyboardInterrupt, EOFError):
@@ -152,30 +231,14 @@ def run_cli(stream: bool = True, debug: bool = False):
         if not user_input:
             continue
 
+        # Local requests never enter the chat history that is sent to the model.
         screen = parse_screen(user_input)
         if screen:
-            from jarvis.tools import resolve_tool_approval
-            for item in screen_reply(screen, Event(), str(uuid.uuid4())):
-                if isinstance(item, str):
-                    console.print(Text(item), soft_wrap=True)
-                elif item[0] == "__approval__":
-                    approval = item[1]
-                    try:
-                        allowed = console.input(approval["detail"] + " (y/N) ").strip().lower() == "y"
-                    except (EOFError, KeyboardInterrupt):
-                        allowed = False
-                    resolve_tool_approval(approval["approval_id"], allowed)
+            run_reply(lambda cancel: screen_reply(screen, cancel, str(uuid.uuid4())))
             continue
-
         task = route_intent(user_input)
         if task:
-            console.print("[bold cyan]Jarvis[/bold cyan]")
-            for chunk in assistant_reply(task, Event(), long_term):
-                if isinstance(chunk, str) and stream:
-                    console.print(Text(chunk), end="", soft_wrap=True)
-                elif isinstance(chunk, tuple) and chunk[0] == "__done__" and not stream:
-                    console.print(Text(chunk[1]), end="", soft_wrap=True)
-            console.print()
+            run_reply(lambda cancel: assistant_reply(task, cancel, long_term), stream)
             continue
 
         # ── 命令处理 ──────────────────────────────────
@@ -190,7 +253,7 @@ def run_cli(stream: bool = True, debug: bool = False):
             elif cmd == "/clear":
                 short_term.clear()
                 messages = []
-                conversation_id = str(uuid.uuid4())
+                session = Session(str(uuid.uuid4()))
                 console.print("[dim]对话上下文已清除。[/dim]")
             elif cmd == "/profile":
                 show_profile()
@@ -200,61 +263,37 @@ def run_cli(stream: bool = True, debug: bool = False):
                 show_emotion = not show_emotion
                 console.print(f"[dim]情绪显示: {'开' if show_emotion else '关'}[/dim]")
             else:
-                console.print(f"[dim]未知命令: {cmd} (输入 /help 查看帮助)[/dim]")
+                console.print(Text(f"未知命令: {cmd} (输入 /help 查看帮助)", style="dim"))
             continue
 
         # ── 对话处理 ──────────────────────────────────
         if not config.DEEPSEEK_API_KEY:
             console.print("请配置 DEEPSEEK_API_KEY 后再聊天。仍可用 /kb、/agenda、/brief 和 /plan。")
             continue
-        revision = long_term.reserve_profile_revision()
-        messages.append({"role": "user", "content": user_input})
-        short_term.add_turn(role="user", content=user_input)
-
-        # 检测情绪
-        emotion_result = detect_emotion(user_input)
-        emotion = emotion_result.get("detected", "neutral")
-
         if debug or show_emotion:
-            emoji = {"tired": "😴", "stressed": "😰", "neutral": "😶", "excited": "😄", "sad": "😢"}
-            console.print(
-                f"[dim]🎭 情绪: {emotion} {emoji.get(emotion,'')} "
-                f"(γ:{emotion_result.get('confidence',0):.0%})[/dim]"
-            )
+            console.print(f"[dim]🎭 上一轮的情绪: {session.emotion} {_MOODS.get(session.emotion, '')}[/dim]")
 
-        # 构建系统提示词
-        system_prompt = build_system_prompt(emotion)
-
+        revision = long_term.reserve_profile_revision()
+        system_prompt = build_system_prompt(session.emotion)
+        question = {"role": "user", "content": user_input}
+        history = fit_history(messages, config.MAX_CONTEXT_TOKENS - 32 - estimate_token_count(system_prompt)
+                              - estimate_token_count(user_input))
         if debug:
-            profile_count = len(long_term.get_all_active_profiles())
-            recent_count = len(short_term.get_recent())
-            console.print(
-                f"[dim]📊 画像: {profile_count}条 | 短期记忆: {recent_count}轮[/dim]"
-            )
+            console.print(f"[dim]📊 画像: {len(long_term.get_all_active_profiles())}条 | "
+                          f"带入上下文: {len(history)}/{len(messages)}条[/dim]")
 
-        # 生成回复
-        console.print("[bold cyan]Jarvis:[/bold cyan] ", end="")
-        if stream:
-            response = stream_response(system_prompt, messages)
-        else:
-            response = get_llm().chat_sync(system_prompt=system_prompt, messages=messages)
-            console.print(Markdown(response))
+        response = run_reply(lambda cancel: get_llm().chat_with_tools(
+            system_prompt=system_prompt, messages=[*history, question], tools=available_tools(),
+            cancel_event=cancel, request_id=str(uuid.uuid4()), conversation_id=session.conversation_id,
+        ), stream)
+        if not response:
+            continue
 
         # 保存记忆
-        messages.append({"role": "assistant", "content": response})
+        messages = [*messages, question, {"role": "assistant", "content": response}]
+        short_term.add_turn(role="user", content=user_input)
         short_term.add_turn(role="assistant", content=response)
-
-        # 后台提取长期记忆
-        try:
-            extractions = extract_memories(user_input, response)
-            save_extracted_memories(extractions, conversation_id, revision=revision)
-            if debug and extractions.get("extractions"):
-                for e in extractions["extractions"]:
-                    console.print(
-                        f"[dim]💾 记住: {e['category']}/{e['key']} = {e['value']}[/dim]"
-                    )
-        except Exception:
-            pass  # 记忆提取失败不影响对话
+        _background.submit(learn, session, user_input, response, revision, debug)
 
 
 def main():
@@ -263,6 +302,8 @@ def main():
     parser.add_argument("--debug", action="store_true", help="显示调试信息")
     args = parser.parse_args()
 
+    from jarvis.diagnostics import configure_logging
+    configure_logging()
     run_cli(stream=not args.no_stream, debug=args.debug)
 
 

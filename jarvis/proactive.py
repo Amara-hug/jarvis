@@ -44,8 +44,10 @@ def minute_of_day(value: str) -> int:
     return hour * 60 + minute
 
 
-def _daily(conn, day, compact=False):
+def _daily(store, day, compact=False):
+    conn = store._get_conn()
     start, end = midnight(day), midnight(day + timedelta(days=1))
+    next_end = midnight(day + timedelta(days=2))
     counts = {r["status"]: r["n"] for r in conn.execute(
         """SELECT status, count(*) AS n FROM reminders
            WHERE fire_at >= ? AND fire_at < ? AND status IN ('pending','fired')
@@ -54,8 +56,11 @@ def _daily(conn, day, compact=False):
     upcoming = conn.execute(
         """SELECT message, fire_at FROM reminders WHERE status='pending'
            AND fire_at >= ? AND fire_at < ? ORDER BY fire_at, id LIMIT 1""",
-        (end, midnight(day + timedelta(days=2))),
+        (end, next_end),
     ).fetchone()
+    # A repeating reminder stores one occurrence at a time, so also check the ones after it.
+    upcoming = min([*([upcoming] if upcoming else []), *store.repeats_between(end, next_end)],
+                   key=lambda row: row["fire_at"], default=None)
     fired, pending = counts.get("fired", 0), counts.get("pending", 0)
     line = f"已触发 {fired} 条，待触发 {pending} 条。"
     if compact:
@@ -77,11 +82,15 @@ def _daily(conn, day, compact=False):
 
 
 def _scan(conn, now):
-    """Count distinct local dates, not polls, messages, or repeated alarms on one day."""
+    """Count distinct local dates, not polls, messages, or repeated alarms on one day.
+
+    Reminders that already repeat need no suggestion, not even if they were often postponed.
+    """
     today = now.date()
     groups = defaultdict(set)
     for row in conn.execute(
-        """SELECT message, fire_at FROM reminders WHERE status='fired'
+        """SELECT message, fire_at FROM reminders WHERE status='fired' AND repeat=''
+           AND message NOT IN (SELECT message FROM reminders WHERE status='pending' AND repeat!='')
            AND fire_at BETWEEN ? AND ? ORDER BY fire_at DESC LIMIT 2000""",
         (midnight(today - timedelta(days=27)), now.timestamp()),
     ):
@@ -209,8 +218,7 @@ def review(store, task: ReviewTask, now=None, *, conversation_id=None):
         lines.append("在网页侧栏或沉浸模式 CONFIG 中打开「主动管家」管理提醒。")
         return "\n".join(lines)
     day = now.date() - timedelta(days=int(task.mode == "yesterday"))
-    conn = store._get_conn()
-    return _daily(conn, day) + _recap(conn, day, conversation_id)
+    return _daily(store, day) + _recap(store._get_conn(), day, conversation_id)
 
 
 def _habit_due(conn, rule, now):
@@ -251,7 +259,7 @@ def poll(store: LongTermMemory, now=None):
                                 (day, key)).rowcount == 1
 
         if state["daily_enabled"] and minute >= minute_of_day(state["summary_time"]) and claim("daily"):
-            notices.append({"kind": "daily", "message": _daily(conn, now.date(), compact=True)})
+            notices.append({"kind": "daily", "message": _daily(store, now.date(), compact=True)})
         if state["habits_enabled"]:
             last = conn.execute("SELECT scanned_at FROM proactive_settings WHERE id=1").fetchone()[0]
             if last is None or not 0 <= now.timestamp() - last < SCAN_SECONDS:

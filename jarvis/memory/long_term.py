@@ -10,6 +10,7 @@ import threading
 from datetime import datetime, timezone
 
 from jarvis.config import config
+from jarvis.reminders import next_occurrence, occurrences
 
 
 def estimate_token_count(text: str) -> int:
@@ -144,7 +145,8 @@ class LongTermMemory:
                 fire_at REAL NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL,
-                fired_at TEXT
+                fired_at TEXT,
+                repeat TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS tool_executions (
@@ -168,6 +170,9 @@ class LongTermMemory:
         if "include_in_context" not in columns:
             conn.execute("""ALTER TABLE conversation_turns
                             ADD COLUMN include_in_context INTEGER NOT NULL DEFAULT 1""")
+        # Earlier versions ignore this column, so switching back stays possible.
+        if "repeat" not in {row["name"] for row in conn.execute("PRAGMA table_info(reminders)")}:
+            conn.execute("ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT ''")
         conn.commit()
         self._fts = bool(conn.execute(
             "SELECT sqlite_compileoption_used('ENABLE_FTS5')"
@@ -453,6 +458,7 @@ class LongTermMemory:
         return list(reversed(selected))
 
     def clear_conversation(self, conversation_id: str | None = None):
+        """Remove the messages together with the topic and mood notes derived from them."""
         where = " WHERE conversation_id = ?" if conversation_id else ""
         params = (conversation_id,) if conversation_id else ()
         conn = self._get_conn()
@@ -463,18 +469,23 @@ class LongTermMemory:
                     f"(SELECT id FROM conversation_turns{where})", params,
                 )
             conn.execute(f"DELETE FROM conversation_turns{where}", params)
+            conn.execute(f"DELETE FROM memory_snapshots{where}", params)
 
     # ── Persistent Reminders ─────────────────────────────────
 
-    def create_reminder(self, message: str, fire_at: float) -> str:
+    def create_reminder(self, message: str, fire_at: float, repeat: str = "") -> str:
+        conn = self._get_conn()
+        with conn:
+            return self._insert_reminder(conn, message, fire_at, repeat)
+
+    @staticmethod
+    def _insert_reminder(conn, message, fire_at, repeat) -> str:
         reminder_id = str(uuid.uuid4())
-        now = datetime.now(timezone.utc).isoformat()
-        self._execute(
-            """INSERT INTO reminders (id, message, fire_at, status, created_at)
-               VALUES (?, ?, ?, 'pending', ?)""",
-            (reminder_id, message, float(fire_at), now),
+        conn.execute(
+            """INSERT INTO reminders (id, message, fire_at, status, created_at, repeat)
+               VALUES (?, ?, ?, 'pending', ?, ?)""",
+            (reminder_id, message, float(fire_at), datetime.now(timezone.utc).isoformat(), repeat),
         )
-        self._commit()
         return reminder_id
 
     def get_due_reminders(self, now_timestamp: float) -> list[dict]:
@@ -484,7 +495,7 @@ class LongTermMemory:
             # in a write transaction before another reader can claim them.
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                """SELECT id, message, fire_at, created_at FROM reminders
+                """SELECT id, message, fire_at, created_at, repeat FROM reminders
                    WHERE status = 'pending' AND fire_at <= ? ORDER BY fire_at""",
                 (float(now_timestamp),),
             ).fetchall()
@@ -494,26 +505,61 @@ class LongTermMemory:
                     "UPDATE reminders SET status = 'fired', fired_at = ? WHERE id = ?",
                     [(fired_at, row["id"]) for row in rows],
                 )
+                # Keep the fired row as history and queue the next one with it,
+                # so a crash can neither lose the series nor announce it twice.
+                for row in rows:
+                    following = next_occurrence(row["fire_at"], row["repeat"], float(now_timestamp))
+                    if following is not None:
+                        self._insert_reminder(conn, row["message"], following, row["repeat"])
         return [dict(row) for row in rows]
 
     def list_reminders(self, status: str = "pending") -> list[dict]:
         rows = self._execute(
-            """SELECT id, message, fire_at, status, created_at, fired_at
+            """SELECT id, message, fire_at, status, created_at, fired_at, repeat
                FROM reminders WHERE status = ? ORDER BY fire_at""",
             (status,),
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def recent_reminders(self, since: float, limit: int = 10) -> list[dict]:
+        rows = self._execute(
+            """SELECT id, message, fire_at, repeat FROM reminders
+               WHERE status = 'fired' AND fire_at >= ? ORDER BY fire_at DESC LIMIT ?""",
+            (since, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def reminders_between(self, start: float, end: float, now: float, limit: int) -> list[dict]:
         """Read a calendar window without claiming or rescheduling notifications."""
-        rows = self._execute(
-            """SELECT message, fire_at, status, count(*) OVER () AS total
+        rows = [dict(row) for row in self._execute(
+            """SELECT message, fire_at, status, repeat, count(*) OVER () AS total
                FROM reminders
                WHERE status IN ('pending', 'fired') AND fire_at >= ? AND fire_at < ?
                ORDER BY status = 'pending' DESC, fire_at > ? DESC, fire_at, id LIMIT ?""",
             (start, end, now, limit),
+        )]
+        later = self.repeats_between(start, end)
+        if not later:
+            return rows
+        total = (rows[0]["total"] if rows else 0) + len(later)
+        rows = sorted(rows + later, key=lambda row: (
+            row["status"] != "pending", row["fire_at"] <= now, row["fire_at"]))
+        return [{**row, "total": total} for row in rows[:limit]]
+
+    def repeats_between(self, start: float, end: float) -> list[dict]:
+        """Only the next occurrence is stored. Work out the ones after it for the calendar."""
+        rows = self._execute(
+            "SELECT message, fire_at, repeat FROM reminders "
+            "WHERE status = 'pending' AND repeat != '' AND fire_at < ?", (end,),
         ).fetchall()
-        return [dict(row) for row in rows]
+        return [{"message": row["message"], "fire_at": when, "status": "pending", "repeat": row["repeat"]}
+                for row in rows for when in occurrences(row["fire_at"], row["repeat"], start, end)]
+
+    def match_reminders(self, words: str) -> list[dict]:
+        """Find pending reminders by their text. Used to cancel without listing them all."""
+        wanted = "".join(words.split()).casefold()
+        return [row for row in self.list_reminders()
+                if wanted and wanted in "".join(row["message"].split()).casefold()]
 
     def cancel_reminder(self, reminder_id: str) -> bool:
         cursor = self._execute(

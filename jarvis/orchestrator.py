@@ -6,7 +6,7 @@ from functools import partial
 from threading import Event
 from time import monotonic
 
-from jarvis.agenda import AgendaTask, USAGE, date_range, read_agenda
+from jarvis.agenda import ALL, AgendaTask, USAGE, date_range, read_agenda, read_pending
 from jarvis.config import config
 from jarvis.dispatch import AgentTask, dispatch
 from jarvis.knowledge import KnowledgeTask, retrieve
@@ -110,10 +110,17 @@ def _knowledge_text(task, outcome, cancel):
         yield f"\n（已跳过 {result.skipped} 个文件，请检查格式、大小和读取权限。）"
 
 
+def _agenda_reader(store, period, now):
+    """Reject an invalid period now. The returned function reads on a worker thread."""
+    if period == ALL:
+        return lambda: read_pending(store, now)
+    start, end = date_range(period, now.date())
+    return lambda: read_agenda(store, start, end, now)
+
+
 def _agenda_answer(task: AgendaTask, cancel: Event, store: LongTermMemory):
-    now = datetime.now()
     try:
-        start, end = date_range(task.period, now.date())
+        read = _agenda_reader(store, task.period, datetime.now())
     except (ValueError, OverflowError):
         yield "无法识别日期。" + USAGE
         return
@@ -122,7 +129,7 @@ def _agenda_answer(task: AgendaTask, cancel: Event, store: LongTermMemory):
         return
     yield ("__status__", "agenda")
     deadline = monotonic() + config.AGENT_TIMEOUT_SECONDS
-    jobs = [AgentTask("日程", lambda _: read_agenda(store, start, end, now))]
+    jobs = [AgentTask("日程", lambda _: read())]
     if task.topic:
         jobs.append(_knowledge_job(KnowledgeTask("search", task.topic)))
     results = dispatch(jobs, cancel, deadline)
@@ -165,7 +172,7 @@ def _review_answer(task, cancel, store, conversation_id):
 def _step_title(task):
     if isinstance(task, AgendaTask):
         periods = {"today": "今天", "tomorrow": "明天", "after": "后天",
-                   "week": "本周", "nextweek": "下周"}
+                   "week": "本周", "nextweek": "下周", "all": "全部提醒"}
         return f"日程 · {periods.get(task.period, task.period)}"
     if isinstance(task, ReviewTask):
         return {"today": "今日总结", "yesterday": "昨日总结", "habits": "提醒习惯"}[task.mode]
@@ -187,9 +194,8 @@ def _plan_answer(plan, cancel, store, conversation_id):
     for step in plan.steps:
         name = names[step]
         if isinstance(step, AgendaTask):
-            start, end = date_range(step.period, now.date())
             agendas[name] = step
-            run = partial(read_agenda, store, start, end, now)
+            run = _agenda_reader(store, step.period, now)
         elif isinstance(step, ReviewTask):
             run = partial(review, store, step, now, conversation_id=conversation_id)
         elif isinstance(step, KnowledgeTask):

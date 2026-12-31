@@ -1,8 +1,8 @@
 # Jarvis — 个人 AI 助手设计文档
 
 > 版本: v2.0  
-> 最后更新: 2026-07-23  
-> 状态: 13项增强已完成，可运行
+> 最后更新: 2026-12-31  
+> 状态: v1.7 已完成，可运行
 
 ---
 
@@ -15,7 +15,7 @@
 5. [Agent 通信协议](#5-agent-通信协议)
 6. [增强设计](#6-增强设计)
 7. [技术栈](#7-技术栈)
-8. [已实现功能](#8-已实现功能-2026-07-23)
+8. [已实现功能](#8-已实现功能-2026-12-31)
 9. [运行方式](#9-运行方式)
 10. [设计路线图 (原设计阶段)](#10-设计路线图-原设计阶段)
 11. [附录: 设计决策记录](#附录-设计决策记录)
@@ -548,34 +548,34 @@ class ProactivityToggle:
 | **核心 LLM** | DeepSeek (OpenAI 兼容 API) | 对话 + 推理 + Function Calling |
 | **轻量 LLM** | DeepSeek (同 API) | 意图分类、记忆提取、情绪识别 |
 | **后端框架** | FastAPI + SSE | 流式聊天 API、REST 端点 |
-| **编排引擎** | 内置 Function Calling | LLM 原生工具调用 (open_app / search_web / take_screenshot / clipboard / timer) |
+| **编排引擎** | 内置 Function Calling | LLM 原生工具调用，工具清单见第 8 节 |
 | **短期记忆** | SQLite 会话 + 内存兼容层 | 相关性、近期性混合检索与 token 预算截断 |
 | **长期记忆** | SQLite (LongTermMemory) | 会话、画像、提醒、幂等工具结果，带衰减遗忘 |
-| **语音 TTS** | edge-tts (zh-CN-XiaoxiaoNeural) | 中文神经语音, 按句预取, rate +3% |
+| **语音 TTS** | Sherpa-ONNX MeloTTS + edge-tts 降级 | 本地优先, 按句预取, 在线音色默认 zh-CN-YunfengNeural |
 | **语音 STT** | Sherpa-ONNX + Web Speech 降级 | 本地中英 KWS、Silero VAD、流式中文 CTC |
 | **桌面框架** | pywebview 6.x | 双窗口: 桌面宠物 (280x220 置顶无框) + 沉浸模式 (全屏无框) |
 | **桌面截图** | PIL ImageGrab、浏览器屏幕选择 | 本地 OCR，整图问答需单独授权 |
 | **剪贴板** | PowerShell (Get/Set-Clipboard) | 无窗口执行 |
 | **前端渲染** | Canvas 2D API | 粒子引擎 (宠物40粒 / 沉浸150粒) + 旋转光环 |
-| **配置管理** | Pydantic Settings + JSON | 环境变量 + RuntimeConfig (窗口位置持久化) |
+| **配置管理** | .env + JSON | 启动时校验环境变量，无效值改用默认值并在自检中说明；RuntimeConfig 保存窗口位置和界面偏好 |
 
 ---
 
-## 8. 已实现功能 (2026-07-30)
+## 8. 已实现功能 (2026-12-31)
 
 ### 桌面应用
 - **双窗口架构**: pywebview 桌面宠物 (280×220 置顶无框) + 沉浸全屏模式
 - **系统托盘**: 显示/切换/退出, 窗口位置记忆
-- **快捷键**: Ctrl+M 语音输入, ESC 缩回宠物, 输入文字直接打字
+- **快捷键**: Ctrl+M 语音输入, Ctrl+Shift+J 呼出或隐藏, ESC 缩回宠物, 输入文字直接打字
 
 ### 对话系统
 - **流式 SSE 聊天**: FastAPI + asyncio.Queue + ThreadPoolExecutor
 - **对话历史**: SQLite 持久化，相关性与近期性混合检索，按 token 预算自动截断
-- **7个工具**: open_app / search_web / get_system_info / take_screenshot / read_clipboard / write_clipboard / set_timer
-- **权限策略**: 截图、剪贴板读写必须前后端一次性确认；打开应用、搜索、提醒直接执行
-- **截图识别**: PIL 截屏 → Base64 → DeepSeek 多模态描述
+- **10个工具**: open_app / search_web / web_lookup / get_system_info / take_screenshot / read_clipboard / write_clipboard / set_timer / set_reminder / cancel_reminder
+- **权限策略**: 截图、剪贴板读写必须前后端一次性确认；打开应用、搜索、提醒直接执行。同一轮读过网页或剪贴板后，除读取电脑状态外的操作都要确认
+- **截图识别**: PIL 截屏 → 本机 OCR，结果只显示给用户，不回传给带工具的模型请求
 - **剪贴板**: PowerShell 读写, 无窗口执行
-- **定时提醒**: SQLite 持久化 + 前端轮询 + 通知弹出 + 提示音
+- **定时提醒**: SQLite 持久化，可重复和推迟；可见窗口每 15 秒领取，窗口隐藏时由桌面程序发系统通知
 
 ### 记忆系统
 - **短期记忆**: 内存队列, 6000 token 预算
@@ -586,7 +586,7 @@ class ProactivityToggle:
 ### 语音
 - **唤醒词**: Sherpa-ONNX 本地持续识别 "Jarvis"/"贾维斯"；异常时回退 Web Speech
 - **命令聆听**: 本地 VAD 自动断句，12秒保护超时，流式返回临时文本
-- **TTS**: edge-tts zh-CN-XiaoxiaoNeural, 按句预取与顺序播报；仅唤醒词可打断
+- **TTS**: 本地 Sherpa-ONNX 优先, 失败时用 edge-tts, 按句预取与顺序播报；仅唤醒词可打断
 
 ### UI/UX
 - **聊天历史**: 可滚动消息气泡 (用户右/Jarvis左), 流式消息实时更新
@@ -594,7 +594,7 @@ class ProactivityToggle:
 - **通知队列**: 最多5条同步显示, 4种类型, 滑入动画+自动消失
 - **宠物文字输入**: 迷你输入栏, IDLE 状态按键自动弹出
 - **双击宠物**: 直接语音对话 (跳过唤醒词)
-- **整点报时**: 对齐整点, 轻提示音
+- **整点报时**: 对齐整点, 轻提示音, 仅 8 点至 21 点且开启语音时
 - **粒子引擎**: Canvas 2D, 宠物40粒 + 沉浸150粒, 旋转光环
 
 ### 稳定性
@@ -615,9 +615,13 @@ D:\贾维斯\
 │   ├── config.py              # Settings + RuntimeConfig
 │   ├── llm.py                 # DeepSeek 客户端, tool calling, 图像处理
 │   ├── persona.py             # 系统提示词, 情绪检测, 记忆提取
-│   ├── tts.py                 # edge-tts 语音合成
+│   ├── tts.py                 # 本地与 edge-tts 语音合成
 │   ├── desktop.py             # pywebview 双窗口管理 + 系统托盘
-│   ├── tools.py               # 7个工具 (注册表 + 处理器)
+│   ├── tools.py               # 10个工具 (注册表 + 处理器 + 确认规则)
+│   ├── apps.py                # 已安装应用的查找与启动
+│   ├── reminders.py           # 提醒时间与重复规则
+│   ├── web_lookup.py          # 联网查询与来源
+│   ├── local_only.py          # 本机访问保护
 │   ├── memory/
 │   │   ├── short_term.py      # 短期记忆 (内存队列)
 │   │   ├── long_term.py       # 长期记忆 (SQLite)
@@ -635,16 +639,13 @@ D:\贾维斯\
 # 方式1: 双击 run.bat
 # 方式2: 命令行
 python -m jarvis
-# 方式3: 指定端口
-JARVIS_PORT=8080 python -m jarvis
+# 方式3: 网页版
+python -m jarvis --web
+# 方式4: 命令行
+python -m jarvis.main
 ```
 
-**环境变量 (.env)**:
-- `DEEPSEEK_API_KEY` — DeepSeek API 密钥 (必填)
-- `DEEPSEEK_BASE_URL` — API 地址 (默认 https://api.deepseek.com)
-- `DEEPSEEK_MODEL` — 模型名 (默认 deepseek-chat)
-- `JARVIS_PORT` — 服务端口 (默认 8004)
-- `JARVIS_HOST` — 监听地址 (默认 127.0.0.1)
+**环境变量 (.env)**: 只有 `DEEPSEEK_API_KEY` 必填。全部设置及默认值见 [.env.example](.env.example)，说明见 [README](README.md#配置)。桌面服务没有登录，监听地址固定为 127.0.0.1。
 
 ---
 
@@ -660,7 +661,7 @@ JARVIS_PORT=8080 python -m jarvis
 
 `AgendaTask` 描述日期和可选的检索主题。`dispatch.py` 通过 `AgentTask` 和 `AgentResult` 实现本地只读任务的统一调度，最多使用 4 个工作线程。显式主题可并行查询提醒与文档。未给出主题时，日程助手先读取最近一条即将触发的提醒，再把提醒原文当作检索词。提醒不能触发工具或模型请求。
 
-每次查询共用一个截止时间。调度器取消未开始的工作，向已开始的工作发送停止信号，丢弃迟到结果。阻塞中的系统调用可能在请求结束后才返回。简报以固定顺序展示日程、来源和原文，单个来源失败时显示提示。日程仅覆盖 Jarvis 提醒。开放问题自动分类、外部日历和联网知识检索仍在规划中。
+每次查询共用一个截止时间。调度器取消未开始的工作，向已开始的工作发送停止信号，丢弃迟到结果。阻塞中的系统调用可能在请求结束后才返回。简报以固定顺序展示日程、来源和原文，单个来源失败时显示提示。日程仅覆盖 Jarvis 提醒。开放问题自动分类和外部日历仍在规划中。
 
 ### v1.3 主动管家
 
@@ -690,6 +691,18 @@ JARVIS_PORT=8080 python -m jarvis
 
 编排使用已有的纯文字事件和请求去重逻辑。网页、桌宠与沉浸模式通过 `planning` 和 `aggregating` 状态显示执行与汇总进度。使用方式见 [README](README.md#v16-本地任务编排)。
 
+### v1.7 提醒、联网查询与本机访问保护
+
+**提醒**　`reminders.py` 把模型或面板给出的本地时间换算成时间戳，重复规则随提醒存入 `reminders.repeat`。领取到时提醒时，在同一个 SQLite 事务里标记已触发并写入下一次，因此中途退出既不会丢失整个系列，也不会重复触发。日程和总结通过 `repeats_between` 推算后续日期，不提前写入。
+
+每条提醒只交付给一个地方。可见页面通过 `POST /api/reminders/check` 领取。桌面程序在 40 秒内没有可见页面领取时接手，发送系统通知。浏览器后台标签页只在没有桌面程序时补位。
+
+**工具与不可信内容**　`web_lookup` 使用 DeepSeek 服务端的检索工具单独发起一次请求，只包含整理后的问题。网页和剪贴板的文字可能冒充指令，所以读取成功后，同一轮中除 `get_system_info` 外的工具都要用户确认。模型的思考内容会随工具结果一并传回，这是 DeepSeek 对思考模式的要求。
+
+**本机访问保护**　桌面服务没有登录。`local_only.py` 核对主机名、`Origin` 和 `Sec-Fetch-Site`，拒绝其他网站通过浏览器发来的请求，也不允许页面被嵌入。页面地址带版本号，升级后不会混用旧脚本。
+
+**应用查找**　`apps.py` 读取开始菜单和注册的程序，排除卸载程序、文档和网页快捷方式。名称或已知别名完全一致，或只有一个应用包含完整的词时才会打开，否则返回相近名称供用户选择。模型给出的文字不会传给命令行。
+
 ### Phase 1 — 单 Agent 贾维斯 (核心)
 
 **目标**: 一个能自然对话、有记忆的单 Agent 系统
@@ -709,7 +722,8 @@ JARVIS_PORT=8080 python -m jarvis
 - [x] 本地知识检索与带来源的回答合成
 - [x] 显式意图路由与串行编排
 - [x] 本地只读助手通用任务协议与多来源结果聚合
-- [ ] 联网知识检索和开放问题自动分类
+- [x] 联网查询，回答附网页来源
+- [ ] 开放问题自动分类
 
 ### Phase 3 — 多 Agent 并行
 

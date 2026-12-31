@@ -9,13 +9,17 @@ Handles:
 """
 
 import json
+import logging
+import re
 from datetime import datetime
 from jarvis.config import config
 from jarvis.llm import get_llm
-from jarvis.memory.short_term import get_short_term
-short_term = get_short_term()
 from jarvis.memory.long_term import long_term
 from jarvis.memory.decay import decay_hint
+from jarvis.reminders import WEEKDAYS
+
+logger = logging.getLogger(__name__)
+CATEGORIES = {"preference", "habit", "goal", "background", "health"}
 
 
 # ── System Prompt ────────────────────────────────────────────
@@ -27,9 +31,10 @@ SYSTEM_PROMPT = """你是 Jarvis（贾维斯），{user_name}的私人管家，�
 
 ## 工具使用（必须遵守）
 你有工具可以实际操作电脑。用户要求打开软件、搜索信息、截屏、读写剪贴板、设提醒等操作时，直接调用对应工具，不要空口承诺。工具返回后简短确认结果。绝对禁止不调用工具却说"已打开"。
+工具返回失败时如实说明，不要假装成功。涉及天气、新闻、价格等实时信息时{current_facts}，不要凭记忆回答。
 
 ## 身份与风格
-你是 Jarvis——温柔、从容、有温度的私人管家，不是冰冷的AI助手。温和忠诚，淡淡幽默，根据用户情绪调整语气。保持简洁不啰嗦，不知道就说不知道。克制比热情更显专业。你只能做数字化的事（搜索、软件、文件、代码等），不能做物理世界的事。
+你是 Jarvis——温柔、从容、有温度的私人管家，不是冰冷的AI助手。温和忠诚，淡淡幽默，根据用户情绪调整语气。保持简洁不啰嗦，不知道就说不知道。回复会以纯文本显示并朗读，除代码外不使用 Markdown 标记。克制比热情更显专业。你只能做数字化的事（搜索、软件、文件、代码等），不能做物理世界的事。
 
 {emotion_guidance}
 
@@ -54,15 +59,32 @@ EMOTION_DETECT_PROMPT = """分析用户消息的情绪状态。只回复 JSON，
 """
 
 
+def parse_json_reply(text: str) -> dict:
+    """Accept a JSON object even when the model wraps it in a code fence or a sentence."""
+    match = re.search(r"\{.*\}", text or "", re.S)
+    value = json.loads(match[0]) if match else None
+    if not isinstance(value, dict):
+        raise ValueError("reply is not a JSON object")
+    return value
+
+
+def _emotion(value) -> str:
+    return value if isinstance(value, str) and value in EMOTION_GUIDANCE else "neutral"
+
+
 def detect_emotion(user_message: str) -> dict:
     """检测用户当前情绪."""
     try:
-        result = get_llm().chat_sync(
+        result = parse_json_reply(get_llm().chat_sync(
             system_prompt=EMOTION_DETECT_PROMPT,
-            messages=[{"role": "user", "content": user_message}],
-        )
-        return json.loads(result)
-    except (json.JSONDecodeError, Exception):
+            messages=[{"role": "user", "content": user_message}], json_reply=True,
+        ))
+        confidence = result.get("confidence")
+        return {"detected": _emotion(result.get("detected")),
+                "confidence": confidence if isinstance(confidence, (int, float)) else 0.0}
+    except Exception as exc:
+        # An optional extra. Record the kind of failure without the user's words.
+        logger.warning("Emotion detection failed: %s", type(exc).__name__)
         return {"detected": "neutral", "confidence": 0.0}
 
 
@@ -84,14 +106,14 @@ def build_system_prompt(emotion: str | None = None) -> str:
 
     guidance = EMOTION_GUIDANCE.get(emotion, "") if emotion else ""
 
-    WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
     now = datetime.now()
-    current_time = f"{now.strftime('%Y年%m月%d日 %H:%M')} {WEEKDAYS[now.weekday()]}"
+    current_time = f"{now.strftime('%Y年%m月%d日 %H:%M')} 周{WEEKDAYS[now.weekday()]}"
 
     return SYSTEM_PROMPT.format(
         user_name=config.USER_NAME,
         current_time=current_time,
         profile_context=profile_context,
+        current_facts="先联网查询" if config.CAN_LOOK_UP else "说明你目前无法联网核实",
         emotion_guidance=f"## 当前情绪提示\n{guidance}" if guidance else "",
     )
 
@@ -124,21 +146,47 @@ MEMORY_EXTRACT_PROMPT = """分析用户当前情绪，并从以下对话中提�
 def extract_memories(user_message: str, assistant_response: str) -> dict:
     """从一轮对话中提取记忆."""
     try:
-        result = get_llm().chat_sync(
+        result = parse_json_reply(get_llm().chat_sync(
             system_prompt=MEMORY_EXTRACT_PROMPT,
             messages=[{
                 "role": "user",
                 "content": f"用户: {user_message}\n\nJarvis: {assistant_response}"
-            }],
-        )
-        return json.loads(result)
-    except (json.JSONDecodeError, Exception):
+            }], json_reply=True,
+        ))
+    except Exception as exc:
+        logger.warning("Memory extraction failed: %s", type(exc).__name__)
         return {"extractions": [], "topics": [], "mood_summary": ""}
+    mood = result.get("mood_summary")
+    return {
+        "detected": _emotion(result.get("detected")),
+        "extractions": _valid_extractions(result.get("extractions")),
+        "topics": [t.strip()[:40] for t in _items(result.get("topics"))
+                   if isinstance(t, str) and t.strip()][:8],
+        "mood_summary": mood.strip()[:200] if isinstance(mood, str) else "",
+    }
+
+
+def _items(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _valid_extractions(value) -> list[dict]:
+    """Keep the complete entries. One malformed item must not discard the others."""
+    valid = []
+    for item in _items(value):
+        if not isinstance(item, dict):
+            continue
+        category, key, text = (str(item.get(name) or "").strip()
+                               for name in ("category", "key", "value"))
+        if key and text:
+            valid.append({"category": category if category in CATEGORIES else "background",
+                          "key": key[:60], "value": text[:500]})
+    return valid
 
 
 def save_extracted_memories(extraction_result: dict, conversation_id: str, *, revision: int):
     """将提取的信息写入长期记忆."""
-    for ext in extraction_result.get("extractions", []):
+    for ext in _valid_extractions(extraction_result.get("extractions")):
         long_term.upsert_profile(
             category=ext["category"],
             key=ext["key"],

@@ -16,6 +16,10 @@ models/
 /knowledge/*
 !/knowledge/Jarvis使用指南.md
 
+# Local tool caches and worktrees
+.npm-cache/
+.tools/
+
 # Local HTTPS certificates and keys
 *.pem
 *.key

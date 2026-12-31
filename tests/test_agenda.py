@@ -26,6 +26,25 @@ class AgendaTests(unittest.TestCase):
                           "提醒我写今日简报", "明天有什么安排，顺便打开计算器", "/agendas"):
             self.assertIsNone(route_intent(unrelated))
         self.assertEqual(route_intent("/kb 今日日程"), KnowledgeTask("search", "今日日程"))
+        for message in ("/reminders", "查看所有提醒", "全部的提醒", "提醒列表"):
+            self.assertEqual(route_intent(message), AgendaTask("all"))
+        for unrelated in ("取消所有提醒", "所有提醒都改到明天"):
+            self.assertIsNone(route_intent(unrelated))
+
+    def test_all_reminders_lists_a_series_once_with_its_rule(self):
+        now = datetime.now()
+        store = Mock()
+        store.list_reminders.return_value = [
+            {"message": "错过的提醒", "fire_at": (now - timedelta(hours=1)).timestamp(), "repeat": ""},
+            {"message": "吃药", "fire_at": (now + timedelta(days=1)).timestamp(), "repeat": "daily"},
+        ]
+        with patch("jarvis.orchestrator.retrieve") as lookup:
+            answer = self.answer("/reminders", store)
+            lookup.assert_not_called()
+        self.assertIn("2 条待提醒", answer)
+        self.assertRegex(answer, r"明天 \d\d:\d\d  吃药（每天）")
+        store.list_reminders.return_value = []
+        self.assertIn("没有待提醒", self.answer("/reminders", store))
 
     def test_week_and_year_boundaries(self):
         today = date(2023, 12, 31)  # Sunday

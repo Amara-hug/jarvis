@@ -53,6 +53,31 @@ class ProactiveTests(unittest.TestCase):
             self.assertEqual(self.enable(habits_enabled=True)["rules"], [])
         self.assertEqual(poll(self.db, self.now), [])
 
+    def test_reminders_that_already_repeat_are_not_suggested_as_habits(self):
+        for offset in (1, 2, 3):
+            when = (self.now - timedelta(days=offset)).timestamp()
+            self.db.create_reminder("晨会", when, "daily")
+            self.db.get_due_reminders(when)
+            self.db.cancel_reminder(self.db.list_reminders()[0]["id"])
+        self.assertEqual(len(self.db.recent_reminders(0)), 3)
+        self.assertEqual(self.enable(habits_enabled=True)["rules"], [])
+
+    def test_postponing_a_repeating_reminder_is_not_a_new_habit(self):
+        self.db.create_reminder("吃药", (self.now + timedelta(days=1)).timestamp(), "daily")
+        for offset in (1, 2, 3):
+            when = (self.now - timedelta(days=offset)).timestamp()
+            self.db.create_reminder("吃药", when)
+            self.db.get_due_reminders(when)
+        self.assertEqual(self.enable(habits_enabled=True)["rules"], [])
+
+    def test_summary_announces_tomorrows_occurrence_of_a_series(self):
+        # Only today's occurrence is stored. It has not fired yet.
+        self.db.create_reminder("晨会", self.now.replace(hour=22).timestamp(), "daily")
+        self.assertIn("次日首条待提醒 · 22:02  晨会", review(self.db, ReviewTask("today"), self.now))
+        self.enable(daily_enabled=True, summary_time="20:30")
+        notice, = poll(self.db, self.now.replace(hour=21))
+        self.assertIn("明天有提醒", notice["message"])
+
     def test_unchanged_proposal_does_not_nag_tomorrow(self):
         self.seed()
         self.enable(habits_enabled=True)

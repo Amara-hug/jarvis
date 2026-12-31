@@ -144,6 +144,13 @@ def _local_tts_available() -> bool:
     return _local_tts_cache["available"]
 
 
+def voice_engine() -> str:
+    """The engine that would speak right now: local, edge or none."""
+    if config.TTS_BACKEND != "edge" and _local_tts_available():
+        return "local"
+    return "none" if config.TTS_BACKEND == "local" else "edge"
+
+
 async def synthesize_tts(text: str, voice: str | None = None) -> tuple[bytes, str]:
     """Keep the actual encoder with its bytes, including on per-request fallback."""
     backend = config.TTS_BACKEND

@@ -5,13 +5,15 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from jarvis.memory.long_term import LongTermMemory
+from jarvis.reminders import repeat_label, when_text
 
+ALL = "all"  # Every pending reminder, instead of a calendar window.
 PERIODS = {
     "今天": "today", "今日": "today", "明天": "tomorrow", "明日": "tomorrow",
     "后天": "after", "本周": "week", "这周": "week", "下周": "nextweek",
 }
 USAGE = ("输入 /agenda 明天 查看提醒，或输入 /brief 明天 项目评审 同时查本地资料。"
-         "日期可用今天、明天、后天、本周、下周或 YYYY-MM-DD。")
+         "日期可用今天、明天、后天、本周、下周或 YYYY-MM-DD。输入 /reminders 查看全部提醒。")
 MAX_ITEMS = 20
 
 
@@ -30,6 +32,8 @@ class AgendaResult:
 
 def parse_agenda(message: str) -> AgendaTask | None:
     text = message.strip()
+    if text.lower() == "/reminders":
+        return AgendaTask(ALL)
     slash = re.fullmatch(r"/(agenda|brief)(?:\s+(.*))?", text, re.I | re.S)
     if slash:
         args = (slash[2] or "").strip()
@@ -48,6 +52,8 @@ def parse_agenda(message: str) -> AgendaTask | None:
     text = re.sub(r"^(?:请)?(?:帮我)?(?:看一下|看看|查看|查一下|查询|列出)?(?:我的)?", "", text)
     if text in {"安排", "提醒", "我有安排", "有安排"} and not re.search(r"我的|查|看|列出", message):
         return None
+    if re.fullmatch(r"(?:所有|全部)(?:的)?(?:待办)?提醒(?:有哪些)?|提醒(?:列表|清单)", text):
+        return AgendaTask(ALL)
     period = "(" + "|".join(PERIODS) + ")"
     meeting = re.fullmatch(r"(?:结合|根据)知识库[，, ]*准备" + period + r"?的?(.{1,512})", text)
     if meeting:
@@ -109,7 +115,26 @@ def read_agenda(store: LongTermMemory, start: date, end: date, now: datetime) ->
             if not next_topic:
                 next_topic = message
         stamp = when.strftime("%m-%d %H:%M" if (end - start).days > 1 else "%H:%M")
+        if row.get("repeat"):
+            status += "，" + repeat_label(row["repeat"], row["fire_at"])
         lines.append(f"{stamp}  {message}（{status}）")
     if rows[0]["total"] > len(rows):
         lines.append(f"共 {rows[0]['total']} 条，仅显示前 {len(rows)} 条，待提醒优先。")
     return AgendaResult("\n".join(lines), next_topic)
+
+
+def read_pending(store: LongTermMemory, now: datetime) -> AgendaResult:
+    """List each pending reminder once, naming the rule of a repeating one."""
+    rows = store.list_reminders()
+    if not rows:
+        return AgendaResult("全部提醒 · 没有待提醒的事项。")
+    lines = [f"全部提醒 · {len(rows)} 条待提醒"]
+    for row in rows[:MAX_ITEMS]:
+        rule = repeat_label(row["repeat"], row["fire_at"])
+        message = " ".join(row["message"].split())[:500]
+        lines.append(f"{when_text(row['fire_at'], now.timestamp())}  {message}" + (f"（{rule}）" if rule else ""))
+    if len(rows) > MAX_ITEMS:
+        lines.append(f"仅显示最近的 {MAX_ITEMS} 条。")
+    lines.append("在「提醒」面板中可以新增或取消。")
+    upcoming = next((row for row in rows if row["fire_at"] > now.timestamp()), None)
+    return AgendaResult("\n".join(lines), " ".join(upcoming["message"].split())[:500] if upcoming else "")

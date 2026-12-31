@@ -146,5 +146,36 @@ window.jarvisChat = (() => {
     }
   }
 
-  return { events, decide, isTypingShortcut, isExpandCommand, captureCommand, drainSpeech };
+  const toolLabels = {
+    open_app: '打开应用', search_web: '打开搜索页', web_lookup: '联网查询', get_system_info: '读取电脑状态',
+    take_screenshot: '识别屏幕文字', read_clipboard: '读取剪贴板', write_clipboard: '写入剪贴板',
+    set_timer: '设置提醒', set_reminder: '设置提醒', cancel_reminder: '取消提醒',
+  };
+  const toolStatus = state => '正在' + (toolLabels[state.slice(5)] || '执行 ' + state.slice(5)) + '…';
+
+  // Sources come from a web search. Only ordinary web addresses become links.
+  function showSources(container, sources) {
+    const links = (sources || []).filter(item => /^https?:\/\//i.test(item?.url || ''));
+    if (!links.length) return;
+    const box = document.createElement('div');
+    box.className = 'reply-sources';
+    box.textContent = '来源';
+    for (const item of links) {
+      const link = document.createElement('a');
+      link.href = item.url;
+      link.title = item.url;
+      link.textContent = item.title || item.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      box.appendChild(link);
+    }
+    container.appendChild(box);
+  }
+
+  function requestId() {
+    return window.crypto?.randomUUID?.() || 'chat-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+  }
+
+  return { events, decide, isTypingShortcut, isExpandCommand, captureCommand, drainSpeech,
+    toolStatus, showSources, requestId };
 })();

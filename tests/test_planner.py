@@ -37,6 +37,14 @@ class PlannerTests(unittest.TestCase):
         ]:
             self.assertEqual(route_intent(text), expected, text)
 
+    def test_all_reminders_can_be_one_step_of_a_plan(self):
+        task = route_intent("/plan 所有提醒，今日总结")
+        self.assertEqual(task, PlanTask((AgendaTask("all"), ReviewTask("today"))))
+        with patch("jarvis.orchestrator.read_pending", return_value=AgendaResult("共一条")), \
+             patch("jarvis.orchestrator.review", return_value="总结"):
+            answer = self.answer("/plan 所有提醒，今日总结")
+        self.assertIn("1. 日程 · 全部提醒\n共一条", answer)
+
     def test_comparison_and_semantic_deduplication(self):
         self.assertEqual(route_intent("帮我看看今天和明天的日程，再查知识库项目，最后总结昨天"),
                          PlanTask((AgendaTask("today"), AgendaTask("tomorrow"),

@@ -1,4 +1,5 @@
-#proactivePanel {
+/* Shared by the 主动管家 and 提醒 panels. */
+:is(#proactivePanel, #reminderPanel) {
   color-scheme: dark;
   color: #e2edf4;
   background: #111c27;
@@ -13,24 +14,24 @@
   text-align: left;
   pointer-events: auto;
 }
-#proactivePanel::backdrop { background: #030912aa; backdrop-filter: blur(5px); }
-#proactivePanel :is(header, label, .habit-rule) { display: flex; align-items: center; gap: 8px; }
-#proactivePanel :is(header, label) { justify-content: space-between; }
-#proactivePanel h2 { font-size: 19px; font-weight: 600; }
-#proactivePanel h3 { margin-top: 22px; font-size: 14px; color: #90dfd6; }
-#proactivePanel fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
-#proactivePanel label { min-height: 46px; border-bottom: 1px solid #263846; }
-#proactivePanel input { accent-color: #7cd7c8; }
-#proactivePanel input[type="checkbox"] { width: 17px; height: 17px; cursor: pointer; }
-#proactivePanel :is(button, input[type="time"]) {
+:is(#proactivePanel, #reminderPanel)::backdrop { background: #030912aa; backdrop-filter: blur(5px); }
+:is(#proactivePanel, #reminderPanel) :is(header, label, .habit-rule) { display: flex; align-items: center; gap: 8px; }
+:is(#proactivePanel, #reminderPanel) :is(header, label) { justify-content: space-between; }
+:is(#proactivePanel, #reminderPanel) h2 { font-size: 19px; font-weight: 600; }
+:is(#proactivePanel, #reminderPanel) h3 { margin-top: 22px; font-size: 14px; color: #90dfd6; }
+:is(#proactivePanel, #reminderPanel) fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
+:is(#proactivePanel, #reminderPanel) label { min-height: 46px; border-bottom: 1px solid #263846; }
+:is(#proactivePanel, #reminderPanel) input { accent-color: #7cd7c8; }
+:is(#proactivePanel, #reminderPanel) input[type="checkbox"] { width: 17px; height: 17px; cursor: pointer; }
+:is(#proactivePanel, #reminderPanel) :is(button, select, input:not([type="checkbox"])) {
   background: #1a303b; border: 1px solid #32505c; color: #b3ede4;
   padding: 5px 9px; border-radius: 7px; font: inherit; cursor: pointer;
 }
-#proactivePanel button:hover { background: #26505e; }
-#proactivePanel button.close { font-size: 21px; line-height: 1; background: none; border: none; }
-#proactivePanel :is(p, small, #habitRules, footer) { color: #a3bac9; font-size: 12px; }
-#proactivePanel :is(p, #habitRules) { margin: 8px 0; }
-#proactivePanel .habit-rule { padding: 10px 0; border-bottom: 1px solid #263846; }
-#proactivePanel .habit-rule > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#proactivePanel strong { display: block; color: #e2edf4; font-size: 14px; }
-#proactivePanel footer { min-height: 20px; color: #90dfd6; }
+:is(#proactivePanel, #reminderPanel) button:hover { background: #26505e; }
+:is(#proactivePanel, #reminderPanel) button.close { font-size: 21px; line-height: 1; background: none; border: none; }
+:is(#proactivePanel, #reminderPanel) :is(p, small, #habitRules, footer) { color: #a3bac9; font-size: 12px; }
+:is(#proactivePanel, #reminderPanel) :is(p, #habitRules) { margin: 8px 0; }
+:is(#proactivePanel, #reminderPanel) .habit-rule { padding: 10px 0; border-bottom: 1px solid #263846; }
+:is(#proactivePanel, #reminderPanel) .habit-rule > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:is(#proactivePanel, #reminderPanel) strong { display: block; color: #e2edf4; font-size: 14px; }
+:is(#proactivePanel, #reminderPanel) footer { min-height: 20px; color: #90dfd6; }

@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from jarvis.agenda import PERIODS, AgendaTask, date_range, parse_agenda
+from jarvis.agenda import ALL, PERIODS, AgendaTask, date_range, parse_agenda
 from jarvis.knowledge import KnowledgeTask
 from jarvis.proactive import ReviewTask, parse_review
 
@@ -119,7 +119,8 @@ def parse_plan(message: str) -> PlanTask | None:
         if isinstance(task, AgendaTask):
             period = PERIODS.get(task.period, task.period)
             try:
-                date_range(period, date.today())
+                if period != ALL:
+                    date_range(period, date.today())
             except (ValueError, OverflowError):
                 return PlanTask(error=f"第 {index} 项日期无效，整组未执行。")
             last_agenda = AgendaTask(period)

@@ -1,6 +1,7 @@
 """Offline tests. No listening server, model calls, GUI or OS integration."""
 import asyncio
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -90,7 +91,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.replace(server, name, executor)
             self.addCleanup(executor.shutdown)
         self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=server.app), base_url="http://test"
+            transport=httpx.ASGITransport(app=server.app), base_url="http://127.0.0.1:8800"
         )
         self.addAsyncCleanup(self.client.aclose)
 
@@ -427,9 +428,128 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_reminder_polls_only_deliver_once(self):
         self.db.create_reminder("test", 1.0)
         responses = await asyncio.gather(*[
-            self.client.get("/api/reminders/check") for _ in range(2)
+            self.client.post("/api/reminders/check") for _ in range(2)
         ])
         self.assertEqual(sum(len(r.json()["reminders"]) for r in responses), 1)
+
+    async def test_reminder_panel_adds_lists_repeats_and_cancels(self):
+        tomorrow = datetime.combine(date.today() + timedelta(days=1), time(8, 30))
+        response = await self.client.post("/api/reminders", json={
+            "message": "  吃药\n饭后 ", "at": tomorrow.strftime("%Y-%m-%dT%H:%M"), "repeat": "daily"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({k: response.json()[k] for k in ("message", "when", "repeat_label")},
+                         {"message": "吃药 饭后", "when": "明天 08:30", "repeat_label": "每天"})
+        again = (await self.client.post("/api/reminders", json={"message": "再提醒", "delay_minutes": 10})).json()
+        listed = (await self.client.get("/api/reminders")).json()
+        self.assertEqual([r["message"] for r in listed["reminders"]], ["再提醒", "吃药 饭后"])
+        url = "/api/reminders/" + again["id"]
+        self.assertEqual((await self.client.delete(url)).status_code, 200)
+        self.assertEqual((await self.client.delete(url)).status_code, 404)
+        for body, status in (({"message": "x", "at": "昨天"}, 400), ({"message": "x", "at": "2020-01-01 08:00"}, 400),
+                             ({"message": " \n", "at": "08:00"}, 400), ({"message": "", "at": "08:00"}, 422),
+                             ({"message": "x", "at": "08:00", "repeat": "hourly"}, 422)):
+            self.assertEqual((await self.client.post("/api/reminders", json=body)).status_code, status, body)
+        self.assertEqual(self.db.list_reminders()[0]["message"], "吃药 饭后")
+
+    async def test_late_reminder_tells_when_it_was_due_and_stays_in_recent(self):
+        self.db.create_reminder("开会", datetime.now().timestamp() - 3600)
+        row, = (await self.client.post("/api/reminders/check")).json()["reminders"]
+        self.assertIn("提醒：开会（原定 ", row["text"])
+        recent = (await self.client.get("/api/reminders")).json()["recent"]
+        self.assertEqual([r["message"] for r in recent], ["开会"])
+
+    async def test_desktop_is_told_about_due_reminders_and_cannot_break_delivery(self):
+        desk = self.replace(server, "reminder_desk", server.ReminderDesk())
+        seen = []
+
+        def notify(due, visible):
+            seen.append(([r["message"] for r in due], visible))
+            raise RuntimeError("no tray")
+
+        desk.on_due = notify
+        self.db.create_reminder("一", 1.0)
+        with self.assertLogs("jarvis.server", "ERROR"):
+            response = await self.client.post("/api/reminders/check")
+        self.assertEqual(len(response.json()["reminders"]), 1)
+        self.db.create_reminder("二", 1.0)
+        self.assertEqual(desk.for_desktop(), [])  # A visible page asked a moment ago.
+        desk.last_visible_poll -= 60
+        with self.assertLogs("jarvis.server", "ERROR"):
+            desk.for_desktop()
+        self.assertEqual(seen, [(["一"], True), (["二"], False)])
+
+    async def test_background_tab_does_not_take_a_reminder_someone_else_can_show(self):
+        desk = self.replace(server, "reminder_desk", server.ReminderDesk())
+        self.db.create_reminder("一", 1.0)
+
+        async def hidden():
+            response = await self.client.post("/api/reminders/check", json={"visible": False})
+            return len(response.json()["reminders"])
+
+        self.assertEqual(await hidden(), 0)  # Another page may still be visible.
+        desk.last_visible_poll -= 60
+        desk.on_due = lambda due, visible: None
+        self.assertEqual(await hidden(), 0)  # The desktop app shows a system notification.
+        desk.on_due = None
+        self.assertEqual(await hidden(), 1)
+
+    async def test_status_panel_reports_measurements_and_no_personal_details(self):
+        self.replace(server.config, "DEEPSEEK_API_KEY", "")
+        with patch("jarvis.system_info.usage", return_value={"cpu": 7, "memory": 41}), \
+             patch("jarvis.tts._local_tts_available", return_value=False):
+            for backend, voice in (("local", "none"), ("auto", "edge")):
+                with patch.object(server.config, "TTS_BACKEND", backend):
+                    status = (await self.client.get("/api/system")).json()
+                self.assertEqual(status, {"cpu": 7, "memory": 41, "voice": voice, "model": ""})
+        with patch("jarvis.tts._local_tts_available", return_value=True):
+            self.assertEqual((await self.client.get("/api/system")).json()["voice"], "local")
+
+    async def test_pages_name_the_version_and_never_mix_with_older_scripts(self):
+        self.replace(server, "_html_cache", {})
+        for path in ("/", "/pet", "/immersive"):
+            page = (await self.client.get(path)).text
+            self.assertNotIn("{{", page)
+            self.assertIn(f'src="/static/reminders.js?v={server.__version__}"', page)
+            for asset in re.findall(r'"(/static/[^"]+)"', page):
+                response = await self.client.get(asset)
+                self.assertEqual((response.status_code, response.headers["cache-control"]), (200, "no-cache"), asset)
+        self.assertIn("v" + server.__version__, (await self.client.get("/")).text)
+
+    async def test_model_reminder_tools_use_local_time_and_keep_other_texts_private(self):
+        with patch("jarvis.memory.long_term.long_term", self.db):
+            tomorrow = date.today() + timedelta(days=1)
+            result = tools.execute_tool("set_reminder", {"at": f"{tomorrow} 08:00", "message": "吃药", "repeat": "daily"})
+            self.assertEqual(result["message"], "提醒已设置: 每天，下一次是 明天 08:00")
+            self.assertIn("已经过去", tools.execute_tool(
+                "set_reminder", {"at": "2020-01-01 08:00", "message": "x"})["message"])
+            tools.execute_tool("set_timer", {"duration_seconds": 60, "message": "吃水果，私人备注"})
+            result = tools.execute_tool("cancel_reminder", {"keyword": "吃"})
+            self.assertIn("有 2 条提醒", result["message"])
+            self.assertNotIn("私人备注", result["message"])
+            self.assertTrue(tools.execute_tool("cancel_reminder", {"keyword": "吃药"})["success"])
+            self.assertFalse(tools.execute_tool("cancel_reminder", {"keyword": "吃药"})["success"])
+        self.assertEqual([r["message"] for r in self.db.list_reminders()], ["吃水果，私人备注"])
+
+    async def test_sources_reach_the_page_and_errors_hide_details(self):
+        links = [{"title": "天气网", "url": "https://example.invalid/w"}]
+        self.llm.chat_with_tools.side_effect = lambda **kw: iter(
+            [("__sources__", links), "晴", ("__done__", "晴")])
+        response = await self.chat("天气", "w")
+        self.assertIn(("sources", {"sources": links}), response)
+        self.llm.chat_with_tools.side_effect = RuntimeError("secret path")
+        with self.assertLogs("jarvis.llm", "ERROR"):
+            response = await self.chat("天气", "w2")
+        self.assertEqual(response[-1][0], "error")
+        self.assertNotIn("secret", response[-1][1]["message"])
+
+    async def test_requests_from_other_websites_are_refused(self):
+        self.db.create_reminder("test", 1.0)
+        for headers in ({"origin": "https://evil.invalid"}, {"sec-fetch-site": "cross-site"},
+                        {"host": "evil.invalid"}):
+            response = await self.client.post("/api/reminders/check", headers=headers)
+            self.assertEqual(response.status_code, 403)
+        self.assertEqual((await self.client.get("/api/reminders/check")).status_code, 405)
+        self.assertEqual(len(self.db.list_reminders()), 1)
 
     async def test_forget_by_id_only_removes_selected_record(self):
         first = self.db.upsert_profile("habit", "时间", "早上")

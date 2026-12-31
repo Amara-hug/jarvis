@@ -171,6 +171,7 @@ def ask(question: str, *, text: str = "", image: str = "") -> str:
         content = [{"type": "text", "text": question},
                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + safe}}]
         endpoint, key, model = config.VISION_BASE_URL, config.VISION_API_KEY, config.VISION_MODEL
+        options = {}
     else:
         if not text.strip() or len(text) > MAX_TEXT:
             raise VisionError("请提供 1 至 4000 个字符的识别文字。")
@@ -178,11 +179,13 @@ def ask(question: str, *, text: str = "", image: str = "") -> str:
             raise VisionError("未配置 DeepSeek 密钥，仍可在本机识别文字。")
         content = json.dumps({"问题": question, "识别文字": text}, ensure_ascii=False)
         endpoint, key, model = config.DEEPSEEK_BASE_URL, config.DEEPSEEK_API_KEY, config.CORE_MODEL
+        # Thinking about a full screen of text could outlast the time limit below.
+        options = {"thinking": {"type": "disabled"}} if config.OFFICIAL_API else {}
     try:
         response = httpx.post(
             endpoint.rstrip("/") + "/chat/completions",
             headers={"Authorization": f"Bearer {key}"} if key else {},
-            json={"model": model, "max_tokens": 1024, "stream": False,
+            json={"model": model, "max_tokens": 1024, "stream": False, **options,
                   "messages": [{"role": "system", "content": PROMPT},
                                {"role": "user", "content": content}]},
             follow_redirects=False, timeout=40,

@@ -1,0 +1,25 @@
+/* Notices are used in all three views. The panel itself shares its look with proactive.css. */
+.reminder-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  pointer-events: auto; text-align: left; white-space: normal; overflow-wrap: anywhere;
+}
+.reminder-notice span {
+  flex: 1 1 100%; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+}
+.reminder-notice button {
+  padding: 3px 10px; border: 1px solid currentColor; border-radius: 6px;
+  background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.reminder-notice button:hover { background: rgba(150, 230, 230, .16); }
+.reminder-notice button:disabled { opacity: .5; cursor: default; }
+
+#reminderPanel form { display: grid; gap: 2px; margin-top: 6px; }
+#reminderPanel label { gap: 14px; }
+#reminderPanel label :is(input, select) { flex: 0 1 270px; min-width: 0; }
+#reminderPanel form button { justify-self: end; margin-top: 12px; }
+:is(#reminderList, #reminderRecent) { margin: 6px 0; color: #a3bac9; font-size: 12px; }
+#reminderPanel footer { margin-top: 14px; }
+
+.reply-sources { margin-top: 8px; font-size: 12px; line-height: 1.7; opacity: .85; }
+.reply-sources a { display: block; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

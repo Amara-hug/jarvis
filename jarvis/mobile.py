@@ -38,8 +38,8 @@ def mobile_origin(host, port, cert, key):
         raise ValueError("移动端只支持 127.0.0.1 或私有局域网地址。")
     if bool(cert) != bool(key) or (host != "127.0.0.1" and not (cert and key)):
         raise ValueError("局域网访问需要同时指定 --cert 和 --key。")
-    if not 1 <= port <= 65535 or port == 8800:
-        raise ValueError("请使用 1 到 65535 内的端口，保留桌面端口 8800。")
+    if not 1 <= port <= 65535 or port == config.PORT:
+        raise ValueError(f"请使用 1 到 65535 内的端口，保留桌面端口 {config.PORT}。")
     scheme = "https" if cert else "http"
     suffix = "" if port == (443 if cert else 80) else f":{port}"
     return f"{scheme}://{host}{suffix}"
