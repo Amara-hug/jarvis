@@ -14,12 +14,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StrictBool
 
+from jarvis import proactive
 from jarvis.config import RuntimeConfig, config
 from jarvis.memory.long_term import long_term
 from jarvis.orchestrator import assistant_reply, route_intent
@@ -147,7 +149,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Jarvis", version="1.2.1", lifespan=lifespan)
+app = FastAPI(title="Jarvis", version="1.3.0", lifespan=lifespan)
 
 
 class ChatRequest(BaseModel):
@@ -180,7 +182,7 @@ def _run_reply(loop, queue, slots, cancel_event, task, **kwargs):
 
     try:
         if task is not None:
-            stream = assistant_reply(task, cancel_event, long_term)
+            stream = assistant_reply(task, cancel_event, long_term, kwargs["conversation_id"])
         else:
             from jarvis.tools import TOOLS
             from jarvis.llm import get_llm
@@ -260,13 +262,12 @@ async def chat(req: ChatRequest, http_request: Request):
 
             task = route_intent(user_message)
             yield _sse("meta", json.dumps({"request_id": request_id, "text_only": task is not None}))
-            options = {}
+            options = {"conversation_id": conversation_id}
             if task is None:
                 prompt, messages = await asyncio.to_thread(
                     _prepare_chat, conversation_id, user_message, emotion
                 )
-                options = dict(system_prompt=prompt, messages=messages, request_id=request_id,
-                               conversation_id=conversation_id)
+                options.update(system_prompt=prompt, messages=messages, request_id=request_id)
             queue = asyncio.Queue()
             slots = threading.BoundedSemaphore(192)
             if not cancel_event.is_set():
@@ -533,6 +534,40 @@ async def update_settings(settings: SettingsUpdate):
     for key, value in updates.items():
         RuntimeConfig.set(key, value)
     return {"status": "ok", **(await get_settings())}
+
+
+class ProactiveSettings(BaseModel):
+    daily_enabled: StrictBool | None = None
+    summary_time: str | None = Field(default=None, pattern=r"^(?:0[89]|1[0-9]|2[01]):[0-5][0-9]$")
+    habits_enabled: StrictBool | None = None
+
+
+class HabitDecision(BaseModel):
+    status: Literal["confirmed", "dismissed"]
+
+
+@app.get("/api/proactive")
+async def proactive_settings():
+    return await asyncio.to_thread(proactive.preferences, long_term)
+
+
+@app.patch("/api/proactive")
+async def update_proactive(settings: ProactiveSettings):
+    return await asyncio.to_thread(
+        proactive.preferences, long_term, settings.model_dump(exclude_none=True)
+    )
+
+
+@app.post("/api/proactive/habits/{rule_id}")
+async def decide_habit(rule_id: str, decision: HabitDecision):
+    if not await asyncio.to_thread(proactive.decide, long_term, rule_id, decision.status):
+        return JSONResponse({"message": "这条建议已失效，请刷新。"}, status_code=404)
+    return await proactive_settings()
+
+
+@app.post("/api/proactive/check")
+async def check_proactive():
+    return {"notices": await asyncio.to_thread(proactive.poll, long_term)}
 
 
 @app.get("/api/reminders/check")

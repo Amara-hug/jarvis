@@ -11,6 +11,7 @@ from jarvis.config import config
 from jarvis.dispatch import AgentTask, dispatch
 from jarvis.knowledge import KnowledgeTask, retrieve
 from jarvis.llm import get_llm
+from jarvis.proactive import ReviewTask, parse_review, review
 from jarvis.memory.long_term import LongTermMemory, estimate_token_count
 
 HELP = ("将 UTF-8 的 .md 或 .txt 文件放入项目的 knowledge 文件夹。\n"
@@ -21,7 +22,7 @@ PROMPT = """你是私人助手 Jarvis。请简明回答用户的问题，只依�
 不要输出文件名或另列来源，系统会附上来源。"""
 
 
-def route_intent(message: str) -> KnowledgeTask | AgendaTask | None:
+def route_intent(message: str) -> KnowledgeTask | AgendaTask | ReviewTask | None:
     """Ordinary chat never needs a classifier request or a directory scan."""
     command = re.match(r"^/kb(?=\s|$)\s*(?:(ask)(?=\s|$)\s*)?", message.strip(), re.I)
     if command:
@@ -32,7 +33,7 @@ def route_intent(message: str) -> KnowledgeTask | AgendaTask | None:
             message.strip(),
         )
         if not command:
-            return parse_agenda(message)
+            return parse_review(message) or parse_agenda(message)
         ask = command[1] == "问"
     query = command.string[command.end():].strip()
     if not query:
@@ -164,12 +165,27 @@ def _agenda_answer(task: AgendaTask, cancel: Event, store: LongTermMemory):
     yield from _knowledge_text(KnowledgeTask("search", topic), results["知识库"], cancel)
 
 
-def assistant_reply(task: KnowledgeTask | AgendaTask, cancel: Event, store: LongTermMemory):
+def _review_answer(task, cancel, store, conversation_id):
+    yield ("__status__", "review")
+    job = AgentTask("本机提醒", lambda _: review(store, task, conversation_id=conversation_id))
+    results = dispatch([job],
+                       cancel, monotonic() + config.AGENT_TIMEOUT_SECONDS)
+    if results:
+        result = results["本机提醒"]
+        yield result.error or result.data
+
+
+def assistant_reply(task: KnowledgeTask | AgendaTask | ReviewTask, cancel: Event,
+                    store: LongTermMemory, conversation_id: str | None = None):
     """Use the same stream contract as the ordinary tool loop."""
     chunks = []
     if not cancel.is_set():
-        stream = (_agenda_answer(task, cancel, store) if isinstance(task, AgendaTask)
-                  else _knowledge_answer(task, cancel))
+        if isinstance(task, ReviewTask):
+            stream = _review_answer(task, cancel, store, conversation_id)
+        elif isinstance(task, AgendaTask):
+            stream = _agenda_answer(task, cancel, store)
+        else:
+            stream = _knowledge_answer(task, cancel)
         for chunk in stream:
             if cancel.is_set():
                 break

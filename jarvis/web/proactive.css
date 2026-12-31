@@ -1,0 +1,36 @@
+#proactivePanel {
+  color-scheme: dark;
+  color: #e2edf4;
+  background: #111c27;
+  border: 1px solid #344954;
+  border-radius: 18px;
+  width: min(454px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  padding: 22px 24px 14px;
+  overflow: auto;
+  font: 14px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif;
+  text-align: left;
+  pointer-events: auto;
+}
+#proactivePanel::backdrop { background: #030912aa; backdrop-filter: blur(5px); }
+#proactivePanel :is(header, label, .habit-rule) { display: flex; align-items: center; gap: 8px; }
+#proactivePanel :is(header, label) { justify-content: space-between; }
+#proactivePanel h2 { font-size: 19px; font-weight: 600; }
+#proactivePanel h3 { margin-top: 22px; font-size: 14px; color: #90dfd6; }
+#proactivePanel fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
+#proactivePanel label { min-height: 46px; border-bottom: 1px solid #263846; }
+#proactivePanel input { accent-color: #7cd7c8; }
+#proactivePanel input[type="checkbox"] { width: 17px; height: 17px; cursor: pointer; }
+#proactivePanel :is(button, input[type="time"]) {
+  background: #1a303b; border: 1px solid #32505c; color: #b3ede4;
+  padding: 5px 9px; border-radius: 7px; font: inherit; cursor: pointer;
+}
+#proactivePanel button:hover { background: #26505e; }
+#proactivePanel button.close { font-size: 21px; line-height: 1; background: none; border: none; }
+#proactivePanel :is(p, small, #habitRules, footer) { color: #a3bac9; font-size: 12px; }
+#proactivePanel :is(p, #habitRules) { margin: 8px 0; }
+#proactivePanel .habit-rule { padding: 10px 0; border-bottom: 1px solid #263846; }
+#proactivePanel .habit-rule > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#proactivePanel strong { display: block; color: #e2edf4; font-size: 14px; }
+#proactivePanel footer { min-height: 20px; color: #90dfd6; }

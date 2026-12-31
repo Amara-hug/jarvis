@@ -645,7 +645,7 @@
   body.animations-off *, body.animations-off *::before, body.animations-off *::after { animation:none !important; transition:none !important; }
   .settings-overlay { position:fixed; z-index:80; inset:0; display:grid; place-items:center; background:rgba(0,4,10,.72); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); opacity:0; pointer-events:none; transition:opacity .2s ease; }
   .settings-overlay.visible { opacity:1; pointer-events:auto; }
-  .settings-panel { width:min(520px,calc(100vw - 40px)); padding:22px; border:1px solid rgba(91,226,255,.28); background:linear-gradient(145deg,rgba(5,24,40,.98),rgba(2,9,18,.98)); box-shadow:0 0 80px rgba(0,174,255,.14),inset 0 0 40px rgba(73,220,255,.03); clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px); }
+  .settings-panel { max-height: calc(100vh - 40px); overflow: auto; width:min(520px,calc(100vw - 40px)); padding:22px; border:1px solid rgba(91,226,255,.28); background:linear-gradient(145deg,rgba(5,24,40,.98),rgba(2,9,18,.98)); box-shadow:0 0 80px rgba(0,174,255,.14),inset 0 0 40px rgba(73,220,255,.03); clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px); }
   .settings-head { display:flex; align-items:center; justify-content:space-between; padding-bottom:14px; margin-bottom:14px; border-bottom:1px solid rgba(91,226,255,.12); font:10px/1 Consolas,monospace; letter-spacing:2px; color:var(--cyan-hot); }
   .settings-close { border:0; background:none; color:var(--cyan); cursor:pointer; font-size:18px; }
   .settings-row { min-height:42px; display:flex; align-items:center; justify-content:space-between; gap:20px; border-bottom:1px solid rgba(91,226,255,.06); color:rgba(205,242,250,.76); font:11px/1.4 'Segoe UI','Microsoft YaHei',sans-serif; }
@@ -667,6 +667,7 @@
   .approval-actions button { cursor:pointer; padding:8px 15px; border:1px solid rgba(91,226,255,.2); color:var(--cyan); background:rgba(8,40,56,.5); font:9px Consolas,monospace; letter-spacing:1px; }
   .approval-actions .approve { color:#07131a; border-color:var(--cyan); background:var(--cyan); }
 </style>
+<link rel="stylesheet" href="/static/proactive.css">
 </head>
 <body>
 
@@ -819,6 +820,7 @@
     <label class="settings-row"><span>本地语音播报</span><input type="checkbox" id="settingVoice"></label>
     <label class="settings-row"><span>界面动态效果</span><input type="checkbox" id="settingAnimations"></label>
     <label class="settings-row"><span>渲染质量</span><select id="settingQuality"><option value="auto">AUTO</option><option value="high">HIGH</option><option value="balanced">BALANCED</option><option value="low">LOW</option></select></label>
+    <div class="settings-actions"><button onclick="jarvisProactive.open()">主动管家</button></div>
     <div class="diagnostic-list" id="diagnosticList">诊断信息加载中...</div>
     <div class="settings-actions"><button onclick="refreshDiagnostics()">RUN CHECK</button><button onclick="saveSettings()">APPLY</button></div>
   </section>
@@ -834,6 +836,7 @@
 </div>
 
 <script src="/static/chat-client.js"></script>
+<script src="/static/proactive.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>
 // ============================================================
@@ -3057,6 +3060,12 @@ document.addEventListener('visibilitychange', () => {
   window.jarvisLocalSpeech.stop(true);
   localSpeechMode = null;
 });
+
+jarvisProactive.start(
+  () => currentState === STATE.IDLE && !document.getElementById('textInput').value &&
+    !document.getElementById('settingsOverlay').classList.contains('visible'),
+  message => showNotification(message, 'info', 10000)
+);
 </script>
 </body>
 </html>

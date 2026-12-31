@@ -101,6 +101,53 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 200)
         return events(result.text)
 
+    async def test_proactive_settings_and_decisions(self):
+        initial = (await self.client.get("/api/proactive")).json()
+        self.assertFalse(initial["habits_enabled"])
+        self.assertEqual((await self.client.post("/api/proactive/check")).json()["notices"], [])
+        for invalid in ("22:00", "07:59", "09:65", "invalid"):
+            response = await self.client.patch("/api/proactive", json={"summary_time": invalid})
+            self.assertEqual(response.status_code, 422)
+        for offset in (1, 2, 3):
+            when = datetime.combine(date.today() - timedelta(days=offset), time(10, 3))
+            self.db.create_reminder("喝水", when.timestamp())
+        self.db.get_due_reminders(datetime.now().timestamp())
+        response = await self.client.patch("/api/proactive", json={"habits_enabled": True})
+        rule, = response.json()["rules"]
+        url = "/api/proactive/habits/" + rule["id"]
+        self.assertEqual((await self.client.post(url, json={"status": "execute"})).status_code, 422)
+        response = await self.client.post(url, json={"status": "confirmed"})
+        self.assertEqual(response.json()["rules"][0]["status"], "confirmed")
+        self.assertEqual((await self.client.post(url + "x", json={"status": "dismissed"})).status_code, 404)
+        await self.client.patch("/api/proactive", json={"daily_enabled": True})
+        current = (await self.client.get("/api/proactive")).json()
+        self.assertTrue(current["habits_enabled"])
+        self.assertTrue(current["daily_enabled"])
+
+    async def test_summary_only_recaps_current_conversation_and_public_turns(self):
+        self.db.save_exchange("desktop", "1", "桌宠中的提问", "桌宠答复")
+        self.db.save_exchange("default", "2", "/brief 机密", "机密", include_in_context=False)
+        self.db.save_exchange("default", "3", "今天怎么学法语", "答复")
+        response = await self.chat("/summary", "recap")
+        text = response[-1][1]["text"]
+        self.assertIn("今天怎么学法语", text)
+        self.assertIn("1 轮普通对话", text)
+        self.assertNotIn("桌宠", text)
+        self.assertNotIn("机密", text)
+        self.assertNotIn("答复", text)
+        self.llm.chat_with_tools.assert_not_called()
+
+    async def test_local_reviews_do_not_reach_tools_or_chat_context(self):
+        self.db.create_reminder("私人安排", datetime.now().timestamp())
+        response = await self.chat("帮我总结一下今天", "day")
+        self.assertTrue(response[0][1]["text_only"])
+        self.assertIn("私人安排", response[-1][1]["text"])
+        result = await self.chat("/habits", "habits")
+        self.assertIn("已关闭", result[-1][1]["text"])
+        self.assertEqual(self.db.get_conversation_context("default", "私人安排"), [])
+        self.llm.chat_with_tools.assert_not_called()
+        self.assertEqual(self.db.list_reminders()[0]["message"], "私人安排")
+
     async def test_local_agenda_is_read_only_and_excludes_cancelled_and_next_day(self):
         day = datetime.combine(date.today(), time.min)
         self.db.create_reminder("已送达", day.timestamp())

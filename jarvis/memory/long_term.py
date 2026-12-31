@@ -112,6 +112,21 @@ class LongTermMemory:
                 created_at TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS proactive_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                daily_enabled INTEGER NOT NULL DEFAULT 0,
+                summary_time TEXT NOT NULL DEFAULT '20:30',
+                habits_enabled INTEGER NOT NULL DEFAULT 0,
+                scanned_at REAL
+            );
+            INSERT OR IGNORE INTO proactive_settings(id) VALUES (1);
+
+            CREATE TABLE IF NOT EXISTS proactive_deliveries (
+                day TEXT NOT NULL,
+                event_key TEXT NOT NULL,
+                PRIMARY KEY(day, event_key)
+            );
+
             CREATE TABLE IF NOT EXISTS conversation_turns (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 conversation_id TEXT NOT NULL,
@@ -547,8 +562,12 @@ class LongTermMemory:
             evidence = json.loads(existing["evidence"])
             if evidence_id not in evidence:
                 evidence.append(evidence_id)
+            else:
+                return dict(existing)
             new_conf = min(existing["confidence"] + confidence_delta, 1.0)
-            new_status = "proposed" if new_conf > 0.6 else existing["status"]
+            new_status = existing["status"]
+            if new_status == "observing" and new_conf > 0.6:
+                new_status = "proposed"
             self._execute(
                 """UPDATE habit_patterns SET confidence = ?, evidence = ?,
                    status = ? WHERE id = ?""",

@@ -295,6 +295,7 @@
 </div>
 
 <script src="/static/chat-client.js"></script>
+<script src="/static/proactive.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>
 // ============================================================
@@ -1876,6 +1877,11 @@ function notifyDesktopReady() {
 }
 notifyDesktopReady();
 window.addEventListener('pywebviewready', notifyDesktopReady);
+
+jarvisProactive.start(
+  () => currentState === STATE.IDLE && !document.getElementById('petTextInput').value,
+  message => showPetNotification(message, 10000)
+);
 </script>
 </body>
 </html>

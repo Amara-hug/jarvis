@@ -355,6 +355,15 @@
   .hint-bar span { margin: 0 8px; cursor: pointer; }
   .hint-bar span:hover { color: var(--text); }
 
+  #noticeStack {
+    position: fixed; right: 22px; top: 56px; z-index: 110;
+    max-width: min(340px, calc(100vw - 44px)); pointer-events: none;
+  }
+  #noticeStack div {
+    background: var(--surface2); border: 1px solid var(--accent);
+    color: var(--text); font-size: 14px; padding: 12px 16px;
+    border-radius: 12px; margin-top: 8px; overflow-wrap: anywhere;
+  }
   .memory-toast {
     position: fixed;
     bottom: 100px;
@@ -398,6 +407,7 @@
     margin-bottom: 8px;
   }
 </style>
+<link rel="stylesheet" href="/static/proactive.css">
 </head>
 <body>
 
@@ -405,7 +415,7 @@
 <aside class="sidebar">
   <div class="sidebar-header">
     <h1>JARVIS</h1>
-    <div class="subtitle">私人管家系统 v1.2.1</div>
+    <div class="subtitle">私人管家系统 v1.3</div>
   </div>
 
   <div class="sidebar-section">
@@ -414,6 +424,7 @@
       <button class="btn" onclick="sendQuick('/agenda')" title="查看今天的本机提醒">今日日程</button>
       <button class="btn" onclick="sendQuick('/brief')" title="按下一条提醒查找本地资料">今日简报</button>
     </div>
+    <button class="btn" onclick="jarvisProactive.open()">主动管家</button>
     <button class="btn" onclick="clearMemory()">清除对话上下文</button>
     <button class="btn danger" onclick="refreshProfile()">刷新用户画像</button>
     <label class="continuous-voice">
@@ -444,7 +455,7 @@
 
   <div class="hint-bar">
     <span onclick="sendQuick('今天天气怎么样')">🌤 天气</span>
-    <span onclick="sendQuick('帮我总结一下今天')">📋 总结</span>
+    <span onclick="sendQuick('/summary')">📋 每日总结</span>
     <span onclick="sendQuick('给我讲个笑话')">😂 笑话</span>
     <span onclick="sendQuick('/kb')" title="查看文档和提问方式">📚 知识库</span>
     <span onclick="sendQuick('你有什么功能')">❓ 功能</span>
@@ -461,8 +472,10 @@
     </div>
   </div>
 </main>
+<div id="noticeStack" role="status"></div>
 
 <script src="/static/chat-client.js"></script>
+<script src="/static/proactive.js"></script>
 <script>
 const WEB_CONVERSATION = 'default';
 const messagesEl = document.getElementById('messages');
@@ -808,6 +821,16 @@ async function clearMemory() {
   }
   messagesEl.innerHTML = '<div class="empty-state"><div class="logo">JARVIS</div><div style="font-size:14px;">上下文已清除，开始新对话吧。</div></div>';
 }
+
+jarvisProactive.start(
+  () => !isStreaming && !recognition && !inputEl.value && !window.speechSynthesis?.speaking,
+  message => {
+    const item = document.createElement('div');
+    item.textContent = message;
+    document.getElementById('noticeStack').appendChild(item);
+    setTimeout(() => item.remove(), 10000);
+  }
+);
 </script>
 </body>
 </html>

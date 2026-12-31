@@ -517,3 +517,20 @@ test('agenda shortcuts preserve the draft and send only the chosen command', asy
   assert.equal(input.value, '尚未发送的内容');
   assert.deepEqual(callbacks, []);
 });
+
+test('proactive notices only poll while visible and idle, never using speech', async () => {
+  const {ctx} = page('index');
+  const calls = [], displayed = [];
+  ctx.speakText = () => assert.fail('private reminder must not be spoken');
+  ctx.fetch = async (path, opts) => {
+    calls.push([path, opts.method]);
+    return {ok:true, json:async () => ({notices:[{message:'每日总结'}]})};
+  };
+  ctx.document.hidden = true;
+  await ctx.jarvisProactive.poll(() => true, text => displayed.push(text));
+  ctx.document.hidden = false;
+  await ctx.jarvisProactive.poll(() => false, text => displayed.push(text));
+  await ctx.jarvisProactive.poll(() => true, text => displayed.push(text));
+  assert.deepEqual(calls, [['/api/proactive/check', 'POST']]);
+  assert.deepEqual(displayed, ['每日总结']);
+});

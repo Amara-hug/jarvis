@@ -40,7 +40,7 @@ def print_banner():
     console.print(
         Panel.fit(
             "[bold cyan]J A R V I S[/bold cyan]\n"
-            "[dim]私人管家系统 v1.2.1[/dim]",
+            "[dim]私人管家系统 v1.3[/dim]",
             border_style="cyan",
             padding=(1, 3),
         )
@@ -57,6 +57,8 @@ def print_help():
   [cyan]/clear[/cyan]    清除短期记忆 (重新开始对话上下文)
   [cyan]/profile[/cyan]  查看我的长期画像
   [cyan]/forget K[/cyan] 删除指定画像，重名时使用 /forget --id ID
+  [cyan]/summary[/cyan]  查看今日提醒总结，也可输入 /summary 昨天
+  [cyan]/habits[/cyan]   查看习惯建议和已确认的提醒
   [cyan]/agenda[/cyan]   查看今天的本机提醒，可指定明天、本周或日期
   [cyan]/brief[/cyan]    整理日程和本地资料，例如 /brief 明天 项目评审
   [cyan]/kb[/cyan]       查看知识库，/kb 关键词 在本地查原文
