@@ -576,3 +576,52 @@ test('vision preview waits for confirmation and keeps text and image requests se
   dialog.onclose();
   assert.equal(ctx.jarvisVision.isOpen(), false);
 });
+
+test('mobile worker handles only public files and never replays API requests', async () => {
+  const handlers = {};
+  let shell, removed = [], fetches = [];
+  const origin = 'https://192.168.0.2:8801';
+  const ctx = vm.createContext({
+    URL,
+    self: {
+      location: { origin },
+      clients: { claim() {} },
+      addEventListener(name, fn) { handlers[name] = fn; },
+    },
+    caches: {
+      async open() {
+        return {
+          async addAll(files) { shell = Array.from(files); },
+          async match(req) { return new URL(req.url).pathname === '/' ? 'offline' : null; },
+        };
+      },
+      async keys() { return ['other-app', 'jarvis-mobile-old']; },
+      async delete(name) { removed.push(name); },
+    },
+    async fetch(req) { fetches.push(req.url); },
+  });
+  vm.runInContext(fs.readFileSync('jarvis/mobile_web/sw.js', 'utf8'), ctx);
+  let finished;
+  for (const stage of ['install', 'activate']) {
+    handlers[stage]({ waitUntil(job) { finished = job; } });
+    await finished;
+  }
+  assert.deepEqual(shell.sort(), ['/', '/chat-client.js', '/icon-192.png', '/icon-512.png',
+    '/manifest.webmanifest', '/mobile.css', '/mobile.js']);
+  assert.deepEqual(removed, ['jarvis-mobile-old']);
+  function intercept(path, method = 'GET') {
+    let result;
+    handlers.fetch({
+      request: { method, url: new URL(path, origin).href },
+      respondWith(job) { result = job; },
+    });
+    return result;
+  }
+  assert.equal(await intercept('/'), 'offline');
+  for (const path of ['/api/session', '/api/query', '/?text=private', 'https://example.org/']) {
+    assert.equal(intercept(path), undefined);
+  }
+  assert.equal(intercept('/', 'POST'), undefined);
+  assert.equal(intercept('/api/query', 'POST'), undefined);
+  assert.deepEqual(fetches, []);
+});

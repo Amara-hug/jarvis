@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#081421">
+<title>Jarvis 随行助手</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/mobile.css">
+<script defer src="/chat-client.js"></script>
+<script defer src="/mobile.js"></script>
+</head>
+<body>
+<header>
+  <img width="44" height="44" alt="" src="/icon-192.png">
+  <b>JARVIS</b>
+  <button id="install" hidden>安装</button>
+  <button id="logout" hidden>退出配对</button>
+</header>
+<main>
+  <section id="connect" hidden>
+    <img class="core" src="/icon-512.png" alt="" width="144" height="144">
+    <h1>连接你的电脑</h1>
+    <p>点击「获取配对码」，在电脑终端查看。<br>请在 5 分钟内完成配对。</p>
+    <form id="pair">
+      <label for="pin">8 位配对码</label>
+      <div class="line">
+        <input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="8" pattern="[0-9]{8}" placeholder="00000000" required>
+        <button type="button" id="start">获取配对码</button>
+      </div>
+      <button class="primary" type="submit">连接 Jarvis</button>
+    </form>
+    <p class="note">仅在自己的设备上配对。新配对会替换原有连接。</p>
+  </section>
+  <section id="home" hidden>
+    <div class="eyebrow"><span></span> 已连接电脑</div>
+    <h1>随行助手</h1>
+    <nav aria-label="选择功能">
+      <button data-mode="agenda" aria-pressed="true">日程</button>
+      <button data-mode="brief" aria-pressed="false">简报</button>
+      <button data-mode="search" aria-pressed="false">资料</button>
+      <button data-mode="ask" aria-pressed="false">提问</button>
+    </nav>
+    <form id="query">
+      <div id="dates">
+        <label for="period">按电脑本地时间查询</label>
+        <select id="period">
+          <option value="today">今天</option><option value="tomorrow">明天</option>
+          <option value="week">本周</option><option value="nextweek">下周</option>
+        </select>
+      </div>
+      <div id="words" hidden>
+        <label for="text"></label>
+        <textarea autocomplete="off" id="text" rows="3" maxlength="512"></textarea>
+      </div>
+      <p id="hint" class="note"></p>
+      <button class="primary" id="submit" type="submit">查看日程</button>
+    </form>
+    <article hidden>
+      <div class="line"><b id="source"></b><button id="clear">清除结果</button></div>
+      <div id="result" aria-live="polite"></div>
+    </article>
+  </section>
+  <section id="offline" hidden>
+    <h1>暂时无法连接</h1>
+    <p>请确认手机与电脑在同一网络，电脑上的手机端服务仍在运行。</p>
+    <button class="primary" id="retry">重新连接</button>
+  </section>
+  <p role="status" id="status">正在连接…</p>
+</main>
+<footer>JARVIS &nbsp; / &nbsp; MOBILE &nbsp; 1.5</footer>
+</body>
+</html>

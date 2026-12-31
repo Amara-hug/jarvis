@@ -1,5 +1,27 @@
 # Jarvis 更新记录
 
+## v1.5 手机随行助手
+
+基于 [v1.4 视觉助手](https://github.com/Amara-hug/jarvis/tree/codex/v1.4-vision)，[查看本阶段差异](https://github.com/Amara-hug/jarvis/compare/codex/v1.4-vision...codex/v1.5-mobile)。
+
+### 新增功能
+
+- 在手机上查看 Jarvis 提醒，按下一条待提醒生成简报，或在知识库里检索带出处的原文。这三项无需模型密钥。
+- 「提问」只将本次问题发送给 DeepSeek，流式显示结果。不附加本地资料、日程或聊天历史，不调用桌面工具。
+- 新增独立手机服务、一次性配对码、退出配对和主屏幕安装支持。断网时保留静态界面，不缓存查询结果或排队重发请求。
+
+### 使用与限制
+
+运行 `python -m jarvis --mobile`，可在电脑打开 `http://127.0.0.1:8801` 试用。手机访问需在可信局域网指定电脑私有 IPv4 地址并提供手机信任的 HTTPS 证书和私钥。参见 [连接与安装步骤](README.md#v15-手机随行助手)。
+
+配对后可查看私人提醒和知识库。一次只保留一个会话，最长 12 小时。电脑关机或停止手机服务后无法查询。暂不支持离线问答和后台推送。
+
+### 验证
+
+- `python scripts/check_isolated.py --vision --speech` 通过 90 项 Python 测试、50 项前端测试，以及本地 OCR、语音 WebSocket 和合成识别回环检查。
+- Chromium 在本机 HTTP 和测试证书 HTTPS 下完成配对、日程、简报、资料、模拟模型问答、断网重载、恢复连接与退出测试。缓存仅含 7 个静态资源。
+- 尚未在真实手机和局域网中验证证书信任、安装与连接，未调用真实 DeepSeek 服务。
+
 ## v1.4 视觉助手
 
 基于 `codex/v1.3-proactive`，功能提交 [c9ce171](https://github.com/Amara-hug/jarvis/commit/c9ce1711927a73b567227d580cd810c715058aea)。
