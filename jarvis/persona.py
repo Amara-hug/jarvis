@@ -122,7 +122,7 @@ def with_background(question: str, emotion: str | None = None, related: Sequence
     because the service moves it to the beginning.
     """
     now = datetime.now()
-    lines = [f"现在是 {now.strftime('%Y年%m月%d日 %H:%M')} 周{WEEKDAYS[now.weekday()]}"]
+    lines = [f"现在是 {now.year}年{now.month}月{now.day}日 {now:%H:%M} 周{WEEKDAYS[now.weekday()]}"]
     if holidays.hint(now.date()):
         lines.append(holidays.hint(now.date()))
     if EMOTION_GUIDANCE.get(emotion or ""):

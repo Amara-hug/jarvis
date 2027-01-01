@@ -340,7 +340,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(len(same), 30)
             self.assertEqual(later["messages"][:len(same)], same)
         last = [request["messages"][-1]["content"] for request in requests]
-        self.assertIn("2027年01月04日 09:01 周一", last[1])
+        self.assertIn("2027年1月4日 09:01 周一", last[1])
         self.assertIn("用户：我养了一只猫叫豆豆", last[1])
         self.assertIn("Jarvis：名字真可爱。", last[1])
         self.assertNotIn("豆豆", last[0] + last[2])

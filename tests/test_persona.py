@@ -1,4 +1,5 @@
 import json
+import locale
 import unittest
 from datetime import datetime
 from unittest.mock import Mock, patch
@@ -78,10 +79,16 @@ class PromptTests(unittest.TestCase):
             text = persona.with_background("我的猫叫什么", "tired", related)
             plain = persona.with_background("你好", "neutral")
         self.assertEqual(text.splitlines(), [
-            "【背景】", "现在是 2027年02月04日 21:05 周四", "明天是春节假期", persona.EMOTION_GUIDANCE["tired"],
+            "【背景】", "现在是 2027年2月4日 21:05 周四", "明天是春节假期", persona.EMOTION_GUIDANCE["tired"],
             "以前的对话中可能相关的摘录：", "- 2026年12月20日 用户：我的猫叫豆豆", "- 更早 Jarvis：好名字。",
             "", "【用户说】", "我的猫叫什么"])
-        self.assertEqual(plain, "【背景】\n现在是 2027年02月04日 21:05 周四\n明天是春节假期\n\n【用户说】\n你好")
+        self.assertEqual(plain, "【背景】\n现在是 2027年2月4日 21:05 周四\n明天是春节假期\n\n【用户说】\n你好")
+
+    def test_the_date_does_not_depend_on_the_language_of_windows(self):
+        # Python 3.10 refuses Chinese characters in strftime unless the language of Windows has them.
+        self.addCleanup(locale.setlocale, locale.LC_CTYPE, locale.setlocale(locale.LC_CTYPE))
+        locale.setlocale(locale.LC_CTYPE, "C")
+        self.assertRegex(persona.with_background("你好"), r"现在是 \d{4}年\d+月\d+日 \d\d:\d\d 周")
 
 
 if __name__ == "__main__":
