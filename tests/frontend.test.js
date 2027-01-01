@@ -905,7 +905,7 @@ test('reminder panel adds an item and asks twice before cancelling one', async (
   const saved = { id: 'a/b', message: '周会', when: '明天 09:00', repeat: 'weekly', repeat_label: '每周四' };
   const calls = reminderServer(ctx, {
     'GET /api/reminders': { reminders: [saved], recent: [{ message: '<b>吃药</b>', when: '今天 08:00' }] },
-    'POST /api/reminders': { when: '明天 09:00' },
+    'POST /api/reminders': { when: '2月14日 周日 09:00', note: '。春节放假期间不提醒' },
   });
   const nodes = new Map();
   const dialog = Object.assign(element(), {
@@ -933,7 +933,7 @@ test('reminder panel adds an item and asks twice before cancelling one', async (
   find('form').onsubmit({ preventDefault() {} });
   await settle();
   assert.deepEqual(calls[1], ['POST', '/api/reminders', { message: '交报告', at: '2030-01-02T09:00', repeat: 'monthly' }]);
-  assert.equal(find('#reminderStatus').textContent, '已添加，明天 09:00 提醒');
+  assert.equal(find('#reminderStatus').textContent, '已添加，2月14日 周日 09:00 提醒。春节放假期间不提醒');
   assert.equal(find('#reminderMessage').value, '');
 
   cancel.onclick();

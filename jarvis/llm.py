@@ -74,6 +74,13 @@ def _options(background: bool = False) -> dict:
     return options
 
 
+def _log_usage(model: str, usage):
+    """Shows in jarvis.log how much of a request was billed at the lower price for repeats."""
+    if usage:
+        logger.info("tokens model=%s input=%s repeated=%s output=%s", model, usage.prompt_tokens,
+                    getattr(usage, "prompt_cache_hit_tokens", None), usage.completion_tokens)
+
+
 class LLMClient:
     """封装 DeepSeek API 调用, 支持流式输出."""
 
@@ -102,7 +109,7 @@ class LLMClient:
         """
         response = self.client.chat.completions.create(stream=True, **request)
         text = reasoning = ""
-        reason = None
+        reason = usage = None
         parts: dict[int, dict] = {}
         noticed = monotonic()
         try:
@@ -110,6 +117,7 @@ class LLMClient:
                 if cancel_event and cancel_event.is_set():
                     yield ("cancelled",)
                     return
+                usage = getattr(chunk, "usage", None) or usage
                 if not chunk.choices:
                     continue
                 choice = chunk.choices[0]
@@ -138,6 +146,7 @@ class LLMClient:
                 response.close()
             except Exception:
                 pass
+        _log_usage(request["model"], usage)
         yield ("result", text, parts, reasoning, reason)
 
     def chat(self, system_prompt: str, messages: list[dict],
@@ -179,11 +188,13 @@ class LLMClient:
         options = _options(background=True)
         if json_reply and config.OFFICIAL_API:
             options["response_format"] = {"type": "json_object"}
+        model = model or config.LIGHT_MODEL
         response = self.client.chat.completions.create(
-            model=model or config.LIGHT_MODEL,
+            model=model,
             messages=[{"role": "system", "content": system_prompt}, *messages],
             stream=False, **options,
         )
+        _log_usage(model, getattr(response, "usage", None))
         return response.choices[0].message.content or ""
 
     def chat_with_tools(self, system_prompt: str, messages: list[dict],

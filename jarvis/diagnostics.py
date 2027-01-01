@@ -11,10 +11,11 @@ import sys
 import threading
 import time
 from collections import defaultdict, deque
+from datetime import date
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from jarvis import __version__
+from jarvis import __version__, backup, holidays
 from jarvis.config import CONFIG_WARNINGS, PROJECT_ROOT, config
 
 
@@ -103,6 +104,14 @@ def runtime_checks() -> dict:
     except Exception as exc:
         db_detail = f"{config.SQLITE_PATH}: {exc}"
     add("database", db_ok, db_detail)
+    add("backup", *backup.status())
+
+    # The plan for the next year is published in November.
+    today = date.today()
+    needed = [today.year] + [today.year + 1] * (today.month == 12)
+    missing = [str(year) for year in needed if not holidays.known(year)]
+    add("holidays", not missing,
+        f"缺少 {'、'.join(missing)} 年的放假安排，工作日提醒暂按周一至周五" if missing else "放假安排已收录")
 
     log_ok = False
     try:

@@ -62,6 +62,11 @@ def _endpoint(name: str, default: str) -> str:
     return _rejected(name, default)
 
 
+def _folder(name: str, default: str) -> str:
+    """A path relative to the project, or an absolute one such as a folder on another drive."""
+    return str(PROJECT_ROOT / Path(_text(name, default)).expanduser())
+
+
 SEARCH_ENGINES = {
     "bing": "https://www.bing.com/search?q={query}",
     "baidu": "https://www.baidu.com/s?wd={query}",
@@ -82,7 +87,7 @@ class Config:
     DEEPSEEK_API_KEY: str = _text("DEEPSEEK_API_KEY")
     DEEPSEEK_BASE_URL: str = _endpoint("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 
-    # A separate, explicitly configured OpenAI-compatible multimodal endpoint.
+    # Optional OpenAI-compatible service for pictures. Otherwise DeepSeek answers them.
     VISION_MODEL = _text("JARVIS_VISION_MODEL")
     VISION_BASE_URL = _text("JARVIS_VISION_BASE_URL")
     VISION_API_KEY = _text("JARVIS_VISION_API_KEY")
@@ -126,13 +131,16 @@ class Config:
     TTS_LOCAL_SPEED: float = _number("JARVIS_TTS_LOCAL_SPEED", 1.0, 0.5, 2.0)
 
     # Memory
-    CHROMA_PATH: str = str(PROJECT_ROOT / "chroma_data")
     SQLITE_PATH: str = str(PROJECT_ROOT / "jarvis_data.db")
+    # Daily copies of the database. 0 turns them off.
+    BACKUP_KEEP: int = _number("JARVIS_BACKUP_KEEP", 7, 0, 60)
+    BACKUP_DIR: str = _folder("JARVIS_BACKUP_DIR", "backups")
     SHORT_TERM_MAX_ROUNDS: int = 40
     SHORT_TERM_RETRIEVAL_K: int = 5
 
     # Context window
-    MAX_CONTEXT_TOKENS: int = _number("JARVIS_MAX_CONTEXT_TOKENS", 6000, 1000, 200000)
+    # The history that is sent shrinks to two thirds of this from time to time. See steady_start.
+    MAX_CONTEXT_TOKENS: int = _number("JARVIS_MAX_CONTEXT_TOKENS", 8000, 1000, 200000)
 
     # Decay
     DECAY_HALF_LIFE_DAYS: int = 90

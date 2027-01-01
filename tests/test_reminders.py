@@ -1,12 +1,13 @@
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from jarvis import holidays
 from jarvis.config import config
 from jarvis.reminders import (ReminderError, due_text, next_occurrence, occurrences, plan,
-                              repeat_label, when_text)
+                              repeat_label, when_text, workday_note)
 from tests.test_server import ScratchMemory
 
 
@@ -56,10 +57,31 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(days, ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"])
 
     def test_missed_occurrences_are_skipped_not_replayed(self):
-        for repeat, expected in {"daily": "2027-01-01 08:00", "weekdays": "2027-01-01 08:00",
+        for repeat, expected in {"daily": "2027-01-01 08:00", "weekdays": "2027-01-04 08:00",
                                  "weekly": "2027-01-04 08:00", "monthly:7": "2027-01-07 08:00"}.items():
             self.assertEqual(text(next_occurrence(at(2026, 12, 7, 8), repeat, self.NOW)), expected)
         self.assertIsNone(next_occurrence(at(2026, 12, 7, 8), "", self.NOW))
+
+    def test_workdays_follow_the_official_plan(self):
+        days = [text(t)[5:10] for t in occurrences(at(2027, 1, 29, 8), "weekdays", 0, at(2027, 2, 17))]
+        # Sunday 31 January and Sunday 14 February are workdays, 5 to 13 February is the Spring Festival.
+        self.assertEqual(days, ["01-31", "02-01", "02-02", "02-03", "02-04", "02-14", "02-15", "02-16"])
+        year = [date(2027, 1, 1) + timedelta(days=n) for n in range(365)]
+        self.assertEqual(sum(map(holidays.is_workday, year)), 248)
+        self.assertEqual(sum(bool(holidays.holiday(day)) for day in year), 29)
+        self.assertEqual(self.plan("08:00", "weekdays"), ("2027-01-04 08:00", "weekdays"))
+
+    def test_a_year_without_a_plan_uses_monday_to_friday_and_says_so(self):
+        self.assertFalse(holidays.known(2090))
+        self.assertTrue(holidays.is_workday(date(2090, 10, 2)))
+        self.assertIn("2090 年的放假安排还没有收录", workday_note(at(2089, 12, 30), at(2090, 1, 2, 8)))
+        self.assertEqual(workday_note(self.NOW, at(2027, 1, 4, 8)), "。元旦放假期间不提醒")
+        self.assertEqual(workday_note(at(2027, 1, 4, 12), at(2027, 1, 5, 8)), "")
+
+    def test_hint_answers_whether_tomorrow_is_a_workday(self):
+        self.assertEqual(holidays.hint(date(2027, 1, 30)), "明天调休上班")
+        self.assertEqual(holidays.hint(date(2027, 2, 13)), "今天是春节假期，明天调休上班")
+        self.assertEqual(holidays.hint(date(2027, 3, 10)), "")
 
     def test_texts_name_near_days_and_explain_a_late_notice(self):
         self.assertEqual(when_text(at(2026, 12, 31, 18), self.NOW), "今天 18:00")
@@ -93,6 +115,14 @@ class StoredReminderTests(unittest.TestCase):
         following, = self.db.list_reminders()
         self.assertEqual((text(following["fire_at"]), following["repeat"]), ("2027-01-01 08:00", "daily"))
         self.assertEqual([r["message"] for r in self.db.recent_reminders(at(2026, 12, 1))], ["吃药"])
+
+    def test_reminder_saved_by_an_earlier_version_moves_off_the_holiday(self):
+        weekday = self.db.create_reminder("站会", at(2027, 2, 5, 9), "weekdays")
+        daily = self.db.create_reminder("吃药", at(2027, 2, 5, 9), "daily")
+        upgraded = ScratchMemory()
+        self.addCleanup(upgraded.close)
+        self.assertEqual({r["id"]: text(r["fire_at"]) for r in upgraded.list_reminders()},
+                         {weekday: "2027-02-14 09:00", daily: "2027-02-05 09:00"})
 
     def test_cancelling_a_repeating_reminder_ends_the_series(self):
         self.db.create_reminder("吃药", at(2026, 12, 31, 8), "daily")

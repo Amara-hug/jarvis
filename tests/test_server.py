@@ -39,7 +39,7 @@ class StartupTests(unittest.TestCase):
 
 
 def fake_answer(messages, **kwargs):
-    text = "answer-" + messages[-1]["content"]
+    text = "answer-" + messages[-1]["content"].partition("【用户说】\n")[2]
     yield text
     yield ("__done__", text)
 
@@ -59,7 +59,9 @@ class ScratchMemory(LongTermMemory):
 
     def _get_conn(self):
         conn = super()._get_conn()
-        self.connections.add(conn)
+        if conn not in self.connections:
+            self.connections.add(conn)
+            conn.execute("PRAGMA synchronous=OFF")  # Nothing here has to survive a power failure.
         return conn
 
     def close(self):
@@ -185,7 +187,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("私人安排", response[-1][1]["text"])
         result = await self.chat("/habits", "habits")
         self.assertIn("已关闭", result[-1][1]["text"])
-        self.assertEqual(self.db.get_conversation_context("default", "私人安排"), [])
+        self.assertEqual(self.db.get_conversation_context("default", "私人安排"), ([], []))
         self.llm.chat_with_tools.assert_not_called()
         self.assertEqual(self.db.list_reminders()[0]["message"], "私人安排")
 
@@ -238,7 +240,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("已取消", text)
         self.assertEqual(pending, self.db.list_reminders())
         self.llm.chat_with_tools.assert_not_called()
-        self.assertEqual(self.db.get_conversation_context("default", "项目评审"), [])
+        self.assertEqual(self.db.get_conversation_context("default", "项目评审"), ([], []))
 
     async def test_brief_scopes_reminders_and_aggregates_local_sources(self):
         day = datetime.combine(date.today() + timedelta(days=1), time.min)
@@ -311,12 +313,40 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(server._states["default"].turns, 0)
         for use_fts in (self.db._fts, False):
             with patch.object(self.db, "_fts", use_fts):
-                self.assertEqual(self.db.get_conversation_context("default", "月球基地"), [])
+                self.assertEqual(self.db.get_conversation_context("default", "月球基地"), ([], []))
         await self.chat("月球基地", "normal")
-        self.assertEqual(self.llm.chat_with_tools.call_args.kwargs["messages"],
-                         [{"role": "user", "content": "月球基地"}])
+        message, = self.llm.chat_with_tools.call_args.kwargs["messages"]
+        self.assertTrue(message["content"].endswith("\n【用户说】\n月球基地"))
+        self.assertNotIn("银杏", message["content"])
         await self.client.delete("/api/memory?conversation_id=default")
         self.assertIsNone(self.db.get_completed_response("default", "kb"))
+
+    async def test_next_request_repeats_the_beginning_and_ends_with_what_changes(self):
+        self.db.save_exchange("default", "old", "我养了一只猫叫豆豆", "名字真可爱。")
+        for index in range(30):
+            self.db.save_exchange("default", f"old-{index}", f"打开网页 {index}", "已经打开网页。")
+        self.db.upsert_profile("preference", "饮料", "茶", confidence=0.6)
+        requests = []
+        for index, question in enumerate(("第一个问题", "我的猫叫什么", "谢谢")):
+            with patch.object(persona, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = datetime(2027, 1, 4, 9, index)
+                await self.chat(question, str(index))
+            requests.append(self.llm.chat_with_tools.call_args.kwargs)
+            self.db.upsert_profile("preference", "饮料", "茶", confidence=0.6 + index / 10)
+            server._states["default"].emotion = "tired"
+        self.assertEqual(len({request["system_prompt"] for request in requests}), 1)
+        for earlier, later in zip(requests, requests[1:]):
+            same = earlier["messages"][:-1]
+            self.assertGreater(len(same), 30)
+            self.assertEqual(later["messages"][:len(same)], same)
+        last = [request["messages"][-1]["content"] for request in requests]
+        self.assertIn("2027年01月04日 09:01 周一", last[1])
+        self.assertIn("用户：我养了一只猫叫豆豆", last[1])
+        self.assertIn("Jarvis：名字真可爱。", last[1])
+        self.assertNotIn("豆豆", last[0] + last[2])
+        self.assertIn("疲惫", last[2])
+        # Only the plain question is stored.
+        self.assertEqual(self.db.get_recent_conversation("default")[-2]["content"], "谢谢")
 
     async def test_replay_and_clear_only_the_requested_conversation(self):
         await self.chat("a", "1", "desktop")
@@ -437,8 +467,8 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/api/reminders", json={
             "message": "  吃药\n饭后 ", "at": tomorrow.strftime("%Y-%m-%dT%H:%M"), "repeat": "daily"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual({k: response.json()[k] for k in ("message", "when", "repeat_label")},
-                         {"message": "吃药 饭后", "when": "明天 08:30", "repeat_label": "每天"})
+        self.assertEqual({k: response.json()[k] for k in ("message", "when", "repeat_label", "note")},
+                         {"message": "吃药 饭后", "when": "明天 08:30", "repeat_label": "每天", "note": ""})
         again = (await self.client.post("/api/reminders", json={"message": "再提醒", "delay_minutes": 10})).json()
         listed = (await self.client.get("/api/reminders")).json()
         self.assertEqual([r["message"] for r in listed["reminders"]], ["再提醒", "吃药 饭后"])
@@ -450,6 +480,12 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                              ({"message": "x", "at": "08:00", "repeat": "hourly"}, 422)):
             self.assertEqual((await self.client.post("/api/reminders", json=body)).status_code, status, body)
         self.assertEqual(self.db.list_reminders()[0]["message"], "吃药 饭后")
+
+    async def test_panel_says_why_a_workday_reminder_moved(self):
+        with patch.object(server, "workday_note", return_value="。春节放假期间不提醒"):
+            saved = (await self.client.post("/api/reminders", json={
+                "message": "站会", "at": "08:30", "repeat": "weekdays"})).json()
+        self.assertEqual((saved["repeat_label"], saved["note"]), ("工作日", "。春节放假期间不提醒"))
 
     async def test_late_reminder_tells_when_it_was_due_and_stays_in_recent(self):
         self.db.create_reminder("开会", datetime.now().timestamp() - 3600)

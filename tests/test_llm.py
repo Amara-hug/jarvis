@@ -63,6 +63,17 @@ class LLMStreamingTests(unittest.TestCase):
         self.assertEqual(len(completions.calls), 1)
         self.assertTrue(stream.closed)
 
+    def test_log_shows_the_cost_of_a_request_but_not_its_text(self):
+        usage = SimpleNamespace(prompt_tokens=900, prompt_cache_hit_tokens=768, completion_tokens=5)
+        llm, _ = self.client_with(FakeStream(chunk("秘密回答"), SimpleNamespace(choices=[], usage=usage)),
+                                  FakeStream(chunk("没有用量")))
+        with self.assertLogs("jarvis.llm", "INFO") as logs:
+            for _ in range(2):
+                list(llm.chat_with_tools("system", [{"role": "user", "content": "秘密问题"}], []))
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("input=900 repeated=768 output=5", logs.output[0])
+        self.assertNotIn("秘密", logs.output[0])
+
     def test_tool_call_only_adds_second_request_when_needed(self):
         function = SimpleNamespace(name="get_system_info", arguments="{}")
         tool_delta = SimpleNamespace(index=0, id="call-1", function=function)

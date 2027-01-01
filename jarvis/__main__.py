@@ -78,6 +78,7 @@ def main():
     mode.add_argument("--web", action="store_true", help="启动网页版 (浏览器访问)")
     mode.add_argument("--desktop", action="store_true", help="启动桌面沉浸式应用 (默认)")
     mode.add_argument("--mobile", action="store_true", help="启动独立手机端，默认仅本机")
+    mode.add_argument("--restore", action="store_true", help="从自动备份恢复数据，需要先退出 Jarvis")
     parser.add_argument("--host", help="手机端监听的私有 IPv4 地址")
     parser.add_argument("--port", type=int, help="手机端端口，默认 8801")
     parser.add_argument("--cert", help="手机信任的 HTTPS 证书文件")
@@ -104,6 +105,11 @@ def main():
             uvicorn.Server(settings).run(sockets=[listener])
     elif any(value is not None for value in (args.host, args.port, args.cert, args.key)):
         parser.error("网络参数仅适用于 --mobile")
+    elif args.restore:
+        from jarvis.backup import restore
+        # Holding the port keeps the desktop and web versions away from the data.
+        with bind_server_socket():
+            restore()
     elif args.web:
         run_web()
     else:

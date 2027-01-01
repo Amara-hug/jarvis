@@ -7,6 +7,8 @@ import os
 import threading
 import time
 
+from jarvis import autostart
+
 logger = logging.getLogger(__name__)
 
 STARTUP_SECONDS = 60
@@ -95,6 +97,7 @@ class JarvisDesktopApp:
         self._frontend_ready = {"pet": False, "immersive": False}
         self._pending_mic = False
         self._integrations_thread = None
+        self._autostart_shown = False
 
     # ── Server ──────────────────────────────────────────
 
@@ -185,8 +188,7 @@ class JarvisDesktopApp:
 
     def _create_windows(self):
         if not HAS_WEBVIEW:
-            print("pywebview not installed. Run: pip install pywebview")
-            sys.exit(1)
+            sys.exit("缺少 pywebview。请运行 python -m pip install -r requirements.txt")
 
         self_ref = self
 
@@ -328,6 +330,21 @@ class JarvisDesktopApp:
 
     # ── System Tray (pystray) ──────────────────────────
 
+    def _autostart_ticked(self, _item) -> bool:
+        self._autostart_shown = autostart.enabled()
+        return self._autostart_shown
+
+    def _toggle_autostart(self):
+        # The open menu may be older than a change in the Task Manager. Do what its tick promised.
+        on = not self._autostart_shown
+        try:
+            autostart.switch(on)
+            result = "已开启。登录 Windows 后会自动启动 Jarvis。" if on else "已关闭开机自动启动。"
+        except OSError:
+            logger.exception("Changing the startup entry failed")
+            result = "没有设置成功，可能被安全软件阻止了。"
+        self._tray_icon.notify(result, "Jarvis")
+
     def _create_tray_icon(self):
         if not HAS_TRAY:
             return
@@ -348,6 +365,7 @@ class JarvisDesktopApp:
             pystray.MenuItem("切换至沉浸模式", lambda: self._show("immersive")),
             pystray.MenuItem("切换至桌面宠物", lambda: self._show("pet")),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("开机自动启动", self._toggle_autostart, checked=self._autostart_ticked),
             pystray.MenuItem("退出", self._exit_app),
         )
 

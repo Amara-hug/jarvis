@@ -1,7 +1,6 @@
 """Offline vision checks. Synthetic inputs only, no desktop or external API access."""
 import base64
 import io
-import json
 import threading
 import unittest
 from types import SimpleNamespace
@@ -79,9 +78,32 @@ class VisionTests(unittest.TestCase):
             request = call.kwargs["json"]
             self.assertEqual(request["model"], "multimodal")
             self.assertNotIn("tools", request)
+            self.assertNotIn("thinking", request)
             url = request["messages"][1]["content"][1]["image_url"]["url"]
             self.assertTrue(url.startswith("data:image/jpeg;base64,"))
             self.assertNotIn(b"private-description", base64.b64decode(url.split(",")[1]))
+
+    def test_pictures_go_to_deepseek_unless_another_service_is_set(self):
+        image = base64.b64encode(picture()).decode()
+        reply = httpx.Response(200, request=httpx.Request("POST", "https://example.invalid"),
+                               json={"choices": [{"message": {"content": "一只猫"}}]})
+        with patch("httpx.post", return_value=reply) as post, patch.multiple(
+            config, VISION_MODEL="", VISION_BASE_URL="", VISION_API_KEY="", DEEPSEEK_API_KEY="chat-secret",
+        ):
+            self.assertEqual(vision.vision_host(), "api.deepseek.com")
+            self.assertEqual(vision.ask("图中是什么", image=image), "一只猫")
+            self.assertEqual(post.call_args.args[0], config.DEEPSEEK_BASE_URL + "/chat/completions")
+            self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer chat-secret")
+            request = post.call_args.kwargs["json"]
+            self.assertEqual((request["model"], request["thinking"]), ("deepseek-flash", {"type": "disabled"}))
+            # A service behind another address may not know this model, and nobody agreed to send pictures there.
+            for name, value in (("DEEPSEEK_BASE_URL", "https://proxy.example.invalid/v1"), ("DEEPSEEK_API_KEY", ""),
+                                ("VISION_MODEL", "only-the-model")):
+                with patch.object(config, name, value):
+                    self.assertEqual(vision.vision_host(), "", name)
+                    with self.assertRaises(vision.VisionError):
+                        vision.ask("图中是什么", image=image)
+            self.assertEqual(post.call_count, 1)
 
     def test_image_service_never_falls_back_or_discloses_errors(self):
         image = base64.b64encode(picture()).decode()

@@ -11,6 +11,8 @@ jarvis_config.json
 *.log
 *.db-shm
 *.db-wal
+*.db.tmp
+/backups/
 models/
 # Personal knowledge base. Ship only the built-in quick start.
 /knowledge/*

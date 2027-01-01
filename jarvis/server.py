@@ -21,11 +21,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 
-from jarvis import __version__, proactive, vision
+from jarvis import __version__, backup, proactive, vision
 from jarvis.config import RuntimeConfig, config
 from jarvis.local_only import LocalOnly
 from jarvis.memory.long_term import long_term
-from jarvis.reminders import DAY, ReminderError, due_text, plan, repeat_label, when_text
+from jarvis.reminders import DAY, ReminderError, due_text, plan, repeat_label, when_text, workday_note
 from jarvis.orchestrator import assistant_reply, route_intent
 from jarvis.diagnostics import configure_logging, record_metric, runtime_checks
 
@@ -51,6 +51,7 @@ class _ConversationState:
     turns: int = 0
     emotion: str = "neutral"
     emotion_revision: int = 0
+    window_start: int | None = None  # ID of the first message sent last time
 
 
 _states: OrderedDict[str, _ConversationState] = OrderedDict()
@@ -91,23 +92,25 @@ def _analyze_turn(conversation_id, state, turn, user_message, full_text, revisio
         logger.exception("Background conversation analysis failed")
 
 
-def _prepare_chat(conversation_id, user_message, emotion):
-    from jarvis.persona import build_system_prompt
+def _prepare_chat(conversation_id, user_message, state, emotion):
+    """Keep the beginning of the request the same as last time. See with_background."""
+    from jarvis.persona import build_system_prompt, with_background
     from jarvis.memory.long_term import estimate_token_count
 
-    prompt = build_system_prompt(emotion)
+    prompt = build_system_prompt()
     budget = (config.MAX_CONTEXT_TOKENS - estimate_token_count(prompt)
-              - estimate_token_count(user_message) - 32)
-    history = long_term.get_conversation_context(
-        conversation_id=conversation_id, query=user_message,
-        recent_limit=min(config.SHORT_TERM_MAX_ROUNDS * 2, 48),
-        semantic_limit=config.SHORT_TERM_RETRIEVAL_K, token_budget=budget,
-    ) if budget > 0 else []
+              - estimate_token_count(user_message) - 64)
+    history, related = long_term.get_conversation_context(
+        conversation_id, user_message, start_id=state.window_start,
+        recent_limit=config.SHORT_TERM_MAX_ROUNDS * 2,
+        related_limit=config.SHORT_TERM_RETRIEVAL_K, token_budget=budget,
+    )
+    state.window_start = history[0]["id"] if history else None
     messages = [
         {"role": turn["role"], "content": turn["content"]}
         for turn in history if turn["role"] in ("user", "assistant")
     ]
-    messages.append({"role": "user", "content": user_message})
+    messages.append({"role": "user", "content": with_background(user_message, emotion, related)})
     return prompt, messages
 
 
@@ -132,7 +135,7 @@ def _warm_runtime():
         # Client construction imports the OpenAI stack and creates the HTTP
         # transport, but performs no network request.
         get_llm().client
-        build_system_prompt("neutral")
+        build_system_prompt()
     except Exception:
         # Missing API configuration should be reported by the actual request;
         # it must not prevent the local interface from starting.
@@ -150,6 +153,7 @@ async def lifespan(_app: FastAPI):
         loop.run_in_executor(_background_executor, warm_local_speech)
     if config.TTS_BACKEND != "edge" and local_tts_status()["available"]:
         loop.run_in_executor(_background_executor, warm_local_tts)
+    backup.keep_current()
     yield
 
 
@@ -276,7 +280,7 @@ async def chat(req: ChatRequest, http_request: Request):
             options = {"conversation_id": conversation_id, "request_id": request_id}
             if task is None:
                 prompt, messages = await asyncio.to_thread(
-                    _prepare_chat, conversation_id, user_message, emotion
+                    _prepare_chat, conversation_id, user_message, state, emotion
                 )
                 options.update(system_prompt=prompt, messages=messages)
             queue = asyncio.Queue()
@@ -724,9 +728,8 @@ async def add_reminder(reminder: NewReminder):
         except ReminderError as exc:
             return JSONResponse({"message": str(exc)}, status_code=400)
     reminder_id = await asyncio.to_thread(long_term.create_reminder, message, fire_at, repeat)
-    return _reminder_view(
-        {"id": reminder_id, "message": message, "fire_at": fire_at, "repeat": repeat}, now
-    )
+    saved = {"id": reminder_id, "message": message, "fire_at": fire_at, "repeat": repeat}
+    return {**_reminder_view(saved, now), "note": workday_note(now, fire_at) if repeat == "weekdays" else ""}
 
 
 @app.delete("/api/reminders/{reminder_id}")

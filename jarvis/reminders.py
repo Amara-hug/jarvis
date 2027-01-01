@@ -4,6 +4,8 @@ import re
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 
+from jarvis.holidays import holiday, is_workday, known
+
 DAY = 24 * 60 * 60
 MAX_AHEAD = 366 * DAY
 # A reminder shown this long after its time also says when it was due.
@@ -16,16 +18,12 @@ class ReminderError(ValueError):
     """An invalid request. The message is safe to show and to return to the model."""
 
 
-def _weekend(day: date) -> bool:
-    return day.weekday() >= 5
-
-
 def _next_day(day: date, repeat: str) -> date:
     if repeat == "daily":
         return day + timedelta(days=1)
     if repeat == "weekdays":
         day += timedelta(days=1)
-        while _weekend(day):
+        while not is_workday(day):
             day += timedelta(days=1)
         return day
     if repeat == "weekly":
@@ -52,6 +50,26 @@ def occurrences(fire_at: float, repeat: str, start: float, end: float):
 def next_occurrence(fire_at: float, repeat: str, now: float) -> float | None:
     """Skip the occurrences missed while the computer was off."""
     return next(occurrences(fire_at, repeat, now + 1, now + MAX_AHEAD), None)
+
+
+def on_a_workday(fire_at: float, repeat: str) -> float:
+    """Move a workday reminder that falls on a day off to the next workday."""
+    if repeat != "weekdays" or is_workday(datetime.fromtimestamp(fire_at).date()):
+        return fire_at
+    return next(occurrences(fire_at, repeat, 0, fire_at + 30 * DAY))
+
+
+def workday_note(now: float, fire_at: float) -> str:
+    """Say why a workday reminder skips weekdays, or that the plan for the year is missing."""
+    day, last = datetime.fromtimestamp(now).date(), datetime.fromtimestamp(fire_at).date()
+    if not known(last.year):
+        return f"。{last.year} 年的放假安排还没有收录，暂按周一至周五提醒"
+    names = []
+    while day < last:
+        if day.weekday() < 5 and holiday(day) and holiday(day) not in names:
+            names.append(holiday(day))
+        day += timedelta(days=1)
+    return f"。{'、'.join(names)}放假期间不提醒" if names else ""
 
 
 def repeat_label(repeat: str, fire_at: float) -> str:
@@ -104,8 +122,7 @@ def plan(at: str, repeat: str, now: float) -> tuple[float, str]:
         raise ReminderError("时间格式应为 2026-01-31 08:30，或只写 08:30。") from None
     if repeat == "monthly":
         repeat = f"monthly:{when.day}"
-    if repeat == "weekdays" and _weekend(when.date()):
-        fire_at = next(occurrences(fire_at, repeat, 0, fire_at + 7 * DAY))
+    fire_at = on_a_workday(fire_at, repeat)
     if fire_at <= now:
         # "每天 08:00" said at noon starts tomorrow. A single date in the past is a mistake.
         if not repeat and not clock_only:

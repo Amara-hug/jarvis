@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import datetime
 from unittest.mock import Mock, patch
 
 from jarvis import persona
@@ -48,10 +49,39 @@ class PromptTests(unittest.TestCase):
             for enabled, expected in ((True, "先联网查询"), (False, "无法联网核实")):
                 with patch.object(persona.config, "WEB_LOOKUP", enabled), \
                      patch.object(persona.config, "DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"):
-                    prompt = persona.build_system_prompt("tired")
+                    prompt = persona.build_system_prompt()
                 self.assertIn(expected, prompt)
-                self.assertRegex(prompt, r"\d\d:\d\d 周[一二三四五六日]")
                 self.assertNotIn("{", prompt)
+
+    def test_prompt_does_not_change_from_one_question_to_the_next(self):
+        def profile(key, value, confidence):
+            return {"category": "preference", "key": key, "value": value,
+                    "confidence": confidence, "current_weight": confidence}
+
+        tea, tram = profile("饮料", "茶", 0.9), profile("交通", "地铁", 0.8)
+        prompts = set()
+        with patch.object(persona, "long_term", Mock()) as store:
+            # The order follows the confidence, which grows a little with each mention.
+            for profiles in ([tea, tram], [{**tram, "confidence": 0.95, "current_weight": 0.95}, tea]):
+                store.get_all_active_profiles.return_value = profiles
+                prompts.add(persona.build_system_prompt())
+        prompt, = prompts
+        self.assertIn("preference/交通: 地铁\n", prompt)
+        # A clock here would make every request cost the full price.
+        self.assertNotRegex(prompt, r"\d{4}年|\d\d:\d\d")
+
+    def test_whatever_changes_is_sent_with_the_question(self):
+        related = [{"role": "user", "content": "我的猫叫豆豆", "created_at": "2026-12-20T03:00:00+00:00"},
+                   {"role": "assistant", "content": "好名字。", "created_at": "2025"}]
+        with patch.object(persona, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2027, 2, 4, 21, 5)
+            text = persona.with_background("我的猫叫什么", "tired", related)
+            plain = persona.with_background("你好", "neutral")
+        self.assertEqual(text.splitlines(), [
+            "【背景】", "现在是 2027年02月04日 21:05 周四", "明天是春节假期", persona.EMOTION_GUIDANCE["tired"],
+            "以前的对话中可能相关的摘录：", "- 2026年12月20日 用户：我的猫叫豆豆", "- 更早 Jarvis：好名字。",
+            "", "【用户说】", "我的猫叫什么"])
+        self.assertEqual(plain, "【背景】\n现在是 2027年02月04日 21:05 周四\n明天是春节假期\n\n【用户说】\n你好")
 
 
 if __name__ == "__main__":

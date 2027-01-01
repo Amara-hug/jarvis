@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from jarvis.apps import NO_WINDOW
 from jarvis.config import config
-from jarvis.reminders import REPEATS, ReminderError, plan, repeat_label, when_text
+from jarvis.reminders import REPEATS, ReminderError, plan, repeat_label, when_text, workday_note
 
 logger = logging.getLogger(__name__)
 
@@ -267,9 +267,12 @@ def _save_reminder(message: str, fire_at: float, repeat: str = "") -> dict:
 
     message = message.strip()[:500] or "时间到"
     reminder_id = long_term.create_reminder(message, fire_at, repeat)
-    when = when_text(fire_at, time_module.time())
+    now = time_module.time()
+    when = when_text(fire_at, now)
     if repeat:
         when = f"{repeat_label(repeat, fire_at)}，下一次是 {when}"
+    if repeat == "weekdays":
+        when += workday_note(now, fire_at)
     if repeat in {"monthly:29", "monthly:30", "monthly:31"}:
         when += "。没有这一天的月份会改在当月最后一天提醒"
     return {"success": True, "message": f"提醒已设置: {when}", "reminder_id": reminder_id}
@@ -428,7 +431,7 @@ register(
                    "description": "本地时间，格式 YYYY-MM-DD HH:MM，24 小时制。重复提醒填第一次的时间"},
             "message": {"type": "string", "maxLength": 500, "description": "提醒内容"},
             "repeat": {"type": "string", "enum": ["none", *REPEATS],
-                       "description": "none 不重复，daily 每天，weekdays 周一至周五，weekly 每周，monthly 每月"},
+                       "description": "none 不重复，daily 每天，weekdays 工作日，自动避开法定节假日，包含调休上班日，weekly 每周，monthly 每月"},
         },
         "required": ["at", "message"],
     },

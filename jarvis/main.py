@@ -20,13 +20,14 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.text import Text
 
-from jarvis import __version__
+from jarvis import __version__, backup
 from jarvis.config import config
 from jarvis.llm import friendly_error, get_llm
-from jarvis.memory.long_term import estimate_token_count, long_term
+from jarvis.memory.long_term import estimate_token_count, long_term, steady_start
 from jarvis.memory.short_term import get_short_term
 from jarvis.orchestrator import assistant_reply, route_intent
-from jarvis.persona import build_system_prompt, extract_memories, save_extracted_memories
+from jarvis.persona import (build_system_prompt, extract_memories, save_extracted_memories,
+                            with_background)
 from jarvis.reminders import due_text
 from jarvis.tools import TOOL_LABELS, available_tools, resolve_tool_approval
 from jarvis.vision import parse_screen, screen_reply
@@ -43,6 +44,7 @@ _MOODS = {"tired": "😴", "stressed": "😰", "neutral": "😶", "excited": "�
 class Session:
     conversation_id: str
     emotion: str = "neutral"
+    window_start: int | None = None  # Index of the first message sent last time
 
 
 def print_banner():
@@ -186,18 +188,6 @@ def run_reply(make_events, stream: bool = True) -> str | None:
     return None
 
 
-def fit_history(messages: list[dict], budget: int) -> list[dict]:
-    """Keep the most recent exchanges that fit. Drop whole exchanges only."""
-    kept: list[dict] = []
-    for start in range(len(messages) - 2, -1, -2):
-        pair = messages[start:start + 2]
-        budget -= sum(estimate_token_count(m["content"]) for m in pair)
-        if budget < 0:
-            break
-        kept[:0] = pair
-    return kept
-
-
 def learn(session: Session, user_input: str, response: str, revision: int, debug: bool):
     """One model call finds both the mood and lasting facts."""
     result = extract_memories(user_input, response)
@@ -215,6 +205,7 @@ def learn(session: Session, user_input: str, response: str, revision: int, debug
 def run_cli(stream: bool = True, debug: bool = False):
     """主交互循环."""
     print_banner()
+    _background.submit(backup.run_safely)
 
     session = Session(str(uuid.uuid4()))
     messages: list[dict] = []
@@ -274,23 +265,26 @@ def run_cli(stream: bool = True, debug: bool = False):
             console.print(f"[dim]🎭 上一轮的情绪: {session.emotion} {_MOODS.get(session.emotion, '')}[/dim]")
 
         revision = long_term.reserve_profile_revision()
-        system_prompt = build_system_prompt(session.emotion)
-        question = {"role": "user", "content": user_input}
-        history = fit_history(messages, config.MAX_CONTEXT_TOKENS - 32 - estimate_token_count(system_prompt)
-                              - estimate_token_count(user_input))
+        system_prompt = build_system_prompt()
+        budget = (config.MAX_CONTEXT_TOKENS - estimate_token_count(system_prompt)
+                  - estimate_token_count(user_input) - 64)
+        session.window_start = steady_start(messages, budget, session.window_start)
+        history = messages[session.window_start:]
+        request = [*history, {"role": "user", "content": with_background(user_input, session.emotion)}]
         if debug:
             console.print(f"[dim]📊 画像: {len(long_term.get_all_active_profiles())}条 | "
                           f"带入上下文: {len(history)}/{len(messages)}条[/dim]")
 
         response = run_reply(lambda cancel: get_llm().chat_with_tools(
-            system_prompt=system_prompt, messages=[*history, question], tools=available_tools(),
+            system_prompt=system_prompt, messages=request, tools=available_tools(),
             cancel_event=cancel, request_id=str(uuid.uuid4()), conversation_id=session.conversation_id,
         ), stream)
         if not response:
             continue
 
         # 保存记忆
-        messages = [*messages, question, {"role": "assistant", "content": response}]
+        messages = [*messages, {"role": "user", "content": user_input},
+                    {"role": "assistant", "content": response}]
         short_term.add_turn(role="user", content=user_input)
         short_term.add_turn(role="assistant", content=response)
         _background.submit(learn, session, user_input, response, revision, debug)

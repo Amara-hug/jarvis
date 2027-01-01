@@ -2,7 +2,7 @@
 
 > 版本: v2.0  
 > 最后更新: 2026-12-31  
-> 状态: v1.7 已完成，可运行
+> 状态: v1.8 已完成，可运行
 
 ---
 
@@ -28,7 +28,7 @@
 
 - **全知全能的对话能力** — 像和真人管家说话一样自然
 - **多 Agent 协同** — 后台多个专业 Agent 协作,前端只看到一个贾维斯
-- **深度定制** — 基于 LangGraph 等现有框架深度二次开发
+- **深度定制** — 编排、记忆和语音都在本项目中实现，可以按需修改
 - **温柔有温度** — 人格温和从容,能感知情绪,关心体现在记住每件小事
 - **渐进式主动性** — 默认安静陪伴,用户授权某个领域后才在该领域主动守护
 
@@ -45,7 +45,7 @@
   ↕
 🎭 Persona 人格层 — 统一对话入口,情绪感知,结果过滤器
   ↕
-⚙️ 编排层 — Intent Router + LangGraph Orchestrator
+⚙️ 编排层 — Intent Router + Orchestrator
   ↕
 🤖 Agent 池 — 日程 / 消息 / 知识 / 行动 / 插件
   ↕
@@ -82,7 +82,7 @@ graph TD
 
     subgraph Orchestration["⚙️ 编排层"]
         R["Intent Router<br/>意图+情绪+实体"]
-        O["LangGraph Orchestrator<br/>并行/串行 · 超时控制"]
+        O["Orchestrator<br/>并行/串行 · 超时控制"]
         R --> O
     end
 
@@ -125,7 +125,7 @@ graph TD
 | 层 | 职责 | 关键设计 |
 |----|------|---------|
 | **Persona** | 统一对话入口,用户只感知到一个贾维斯 | 统一人格+情绪感知+结果过滤 |
-| **编排** | 意图识别,任务分解,Agent调度 | LangGraph StateGraph,并行/串行,超时控制 |
+| **编排** | 意图识别,任务分解,Agent调度 | 规则路由与只读任务调度,并行/串行,超时控制 |
 | **Agent池** | 各领域专业能力 | 独立部署,通过统一消息协议通信 |
 | **记忆** | 从"记住"到"理解"再到"预测" | 四级存储+衰减遗忘+习惯发现 |
 | **反思** | 后台分析,生成洞察 | 定时触发,仅在授权域主动提醒 |
@@ -314,7 +314,7 @@ current_weight = initial_weight × 0.5^(days_since_access / half_life_days)
 
 采用 **层级编排 (Hierarchical Orchestrator)** — 中心路由,用户不感知多 Agent。
 
-- 编排引擎: LangGraph (Python)
+- 编排引擎: 内置的 `orchestrator.py` 和 `dispatch.py` (Python)
 - Agent 间不直接通信,所有消息经过 Orchestrator
 - 支持并行和串行两种执行模式
 
@@ -400,7 +400,7 @@ sequenceDiagram
     participant U as 用户
     participant P as Persona 层
     participant R as Intent Router
-    participant O as LangGraph Orchestrator
+    participant O as Orchestrator
     participant A1 as 日程Agent
     participant A2 as 知识Agent
     participant M as 记忆层
@@ -549,8 +549,8 @@ class ProactivityToggle:
 | **轻量 LLM** | DeepSeek (同 API) | 意图分类、记忆提取、情绪识别 |
 | **后端框架** | FastAPI + SSE | 流式聊天 API、REST 端点 |
 | **编排引擎** | 内置 Function Calling | LLM 原生工具调用，工具清单见第 8 节 |
-| **短期记忆** | SQLite 会话 + 内存兼容层 | 相关性、近期性混合检索与 token 预算截断 |
-| **长期记忆** | SQLite (LongTermMemory) | 会话、画像、提醒、幂等工具结果，带衰减遗忘 |
+| **短期记忆** | SQLite 会话 + 内存兼容层 | 近期对话按 token 预算分段滑动，相关旧对话以摘录附上 |
+| **长期记忆** | SQLite (LongTermMemory) | 会话、画像、提醒、幂等工具结果，带衰减遗忘，每日备份 |
 | **语音 TTS** | Sherpa-ONNX MeloTTS + edge-tts 降级 | 本地优先, 按句预取, 在线音色默认 zh-CN-YunfengNeural |
 | **语音 STT** | Sherpa-ONNX + Web Speech 降级 | 本地中英 KWS、Silero VAD、流式中文 CTC |
 | **桌面框架** | pywebview 6.x | 双窗口: 桌面宠物 (280x220 置顶无框) + 沉浸模式 (全屏无框) |
@@ -561,26 +561,26 @@ class ProactivityToggle:
 
 ---
 
-## 8. 已实现功能 (2026-12-31)
+## 8. 已实现功能 (2027-01-01)
 
 ### 桌面应用
 - **双窗口架构**: pywebview 桌面宠物 (280×220 置顶无框) + 沉浸全屏模式
-- **系统托盘**: 显示/切换/退出, 窗口位置记忆
+- **系统托盘**: 显示/切换/退出, 开机自动启动开关 (默认关闭), 窗口位置记忆
 - **快捷键**: Ctrl+M 语音输入, Ctrl+Shift+J 呼出或隐藏, ESC 缩回宠物, 输入文字直接打字
 
 ### 对话系统
 - **流式 SSE 聊天**: FastAPI + asyncio.Queue + ThreadPoolExecutor
-- **对话历史**: SQLite 持久化，相关性与近期性混合检索，按 token 预算自动截断
+- **对话历史**: SQLite 持久化，近期对话按 token 预算分段滑动，相关旧对话以摘录附在问题前
 - **10个工具**: open_app / search_web / web_lookup / get_system_info / take_screenshot / read_clipboard / write_clipboard / set_timer / set_reminder / cancel_reminder
 - **权限策略**: 截图、剪贴板读写必须前后端一次性确认；打开应用、搜索、提醒直接执行。同一轮读过网页或剪贴板后，除读取电脑状态外的操作都要确认
 - **截图识别**: PIL 截屏 → 本机 OCR，结果只显示给用户，不回传给带工具的模型请求
 - **剪贴板**: PowerShell 读写, 无窗口执行
-- **定时提醒**: SQLite 持久化，可重复和推迟；可见窗口每 15 秒领取，窗口隐藏时由桌面程序发系统通知
+- **定时提醒**: SQLite 持久化，可重复和推迟，工作日按官方放假安排计算；可见窗口每 15 秒领取，窗口隐藏时由桌面程序发系统通知
 
 ### 记忆系统
-- **短期记忆**: 内存队列, 6000 token 预算
+- **短期记忆**: 内存队列, 8000 token 预算
 - **长期记忆**: SQLite, 过期衰减 (90天半衰期), 三级阶段 (休眠/模糊/归档)
-- **情绪检测**: LLM 识别用户情绪, 注入系统提示词
+- **情绪检测**: LLM 识别用户情绪, 附在下一次提问前
 - **自动记忆提取**: 每轮对话后 LLM 提取关键信息
 
 ### 语音
@@ -608,6 +608,7 @@ class ProactivityToggle:
 ```
 D:\贾维斯\
 ├── run.bat                    # 一键启动
+├── start_jarvis.pyw           # 无命令行窗口的启动入口
 ├── DESIGN.md                  # 本文档
 ├── jarvis/
 │   ├── __main__.py            # 入口, banner
@@ -620,6 +621,9 @@ D:\贾维斯\
 │   ├── tools.py               # 10个工具 (注册表 + 处理器 + 确认规则)
 │   ├── apps.py                # 已安装应用的查找与启动
 │   ├── reminders.py           # 提醒时间与重复规则
+│   ├── holidays.py            # 法定节假日和调休上班日
+│   ├── backup.py              # 每日备份、损坏修复与手动恢复
+│   ├── autostart.py           # 开机自动启动的开关
 │   ├── web_lookup.py          # 联网查询与来源
 │   ├── local_only.py          # 本机访问保护
 │   ├── memory/
@@ -643,6 +647,8 @@ python -m jarvis
 python -m jarvis --web
 # 方式4: 命令行
 python -m jarvis.main
+# 从自动备份恢复数据，需要先退出 Jarvis
+python -m jarvis --restore
 ```
 
 **环境变量 (.env)**: 只有 `DEEPSEEK_API_KEY` 必填。全部设置及默认值见 [.env.example](.env.example)，说明见 [README](README.md#配置)。桌面服务没有登录，监听地址固定为 127.0.0.1。
@@ -653,7 +659,7 @@ python -m jarvis.main
 
 ### v1.2 实现进度
 
-桌面和网页通过 `server.py`、命令行通过 `main.py` 进入同一个规则路由。普通聊天保持原有处理方式，无需额外的分类模型调用。独立的 `graph.py` 仍是初版单 Agent 流程。
+桌面和网页通过 `server.py`、命令行通过 `main.py` 进入同一个规则路由。普通聊天保持原有处理方式，无需额外的分类模型调用。
 
 知识库请求分成目录、本地检索和模型归纳三类。`orchestrator.py` 创建 `KnowledgeTask`，由 `knowledge.py` 读取指定目录、切分文档、按关键词相关度排序，返回含来源、跳过计数和警告的 `KnowledgeResult`。只有用户明确要求归纳且命中原文时，才交由 Jarvis 进行一次无工具的流式回答，随后在本地附上来源。具体命令和隐私边界见 [README](README.md#v12-知识库)。
 
@@ -673,7 +679,7 @@ python -m jarvis.main
 
 ### v1.4 视觉感知
 
-网页与沉浸模式共用 `vision.js`。图片通过 `POST /api/vision/inspect` 在本机校正方向、限制分辨率、清理元数据并识别中英文。用户确认后，`POST /api/vision/ask` 仅使用本次问题和选定的文字或预览图。整图服务与文字服务分别配置，禁用重定向和跨服务重试。视觉请求不带工具、历史或画像，响应禁止 HTTP 缓存。
+网页与沉浸模式共用 `vision.js`。图片通过 `POST /api/vision/inspect` 在本机校正方向、限制分辨率、清理元数据并识别中英文。用户确认后，`POST /api/vision/ask` 仅使用本次问题和选定的文字或预览图。整图默认使用 DeepSeek 的看图模型，也可以单独配置服务，禁用重定向和跨服务重试。视觉请求不带工具、历史或画像，响应禁止 HTTP 缓存。
 
 `/screen` 在普通路由前处理。截图工具与指令共享单次授权逻辑，截图只在本机转成文字。带问题的指令在发送识别文字前再次请求确认。截图相关回合不会进入聊天持久层、工具结果缓存或后台画像分析。模型发起截图后不执行同轮的其他工具。具体使用方法见 [README](README.md#v14-视觉助手)。
 
@@ -703,12 +709,26 @@ python -m jarvis.main
 
 **应用查找**　`apps.py` 读取开始菜单和注册的程序，排除卸载程序、文档和网页快捷方式。名称或已知别名完全一致，或只有一个应用包含完整的词时才会打开，否则返回相近名称供用户选择。模型给出的文字不会传给命令行。
 
+### v1.8 日常使用
+
+**请求的排列**　DeepSeek 对和之前请求相同的开头只收约三十分之一的价格，遇到第一处不同就停止。所以系统提示词只放不变的内容，画像按名称排序，不写置信度。当前时间、放假提示、情绪和旧对话摘录由 `persona.with_background` 加在最新的问题前面，数据库仍只保存用户的原话。中途插入的系统消息会被服务移到开头，不能起到同样的作用。
+
+**近期对话的窗口**　`steady_start` 让窗口的起点保持不动，超过 token 预算或 80 条消息时一次去掉三分之一。如果每轮去掉一问一答，开头每次都不同，整段历史都要按原价计费。
+
+**相关旧对话**　`search_conversation` 按词的少见程度排序。问题和旧消息共有的那些词，必须只在不超过二十分之一的消息里同时出现，才算相关。所以一个少见的词就够，反复使用的指令不会带来无关内容。每条结果连同对应的提问或回答一起摘录，最多占预算的八分之一。
+
+**备份与修复**　`backup.py` 用 SQLite 的在线备份接口复制数据库，检查通过后才替换当天的旧副本。启动时先运行 `PRAGMA quick_check`，损坏或变成空文件时把原文件移到备份文件夹，再换上最近一份完好的副本。文件被占用或磁盘出错不算损坏，不会触发替换。全文索引可以重建，它的问题不会导致数据回退。
+
+**工作日**　`holidays.py` 只收录官方公布的日期。数据库中已有的工作日提醒会在启动时移出假期。
+
+**开机自动启动**　只有点击托盘菜单才会写入当前用户的 `Run` 注册表项，不需要管理员权限。勾选状态每次都从注册表读取，任务管理器中的禁用同样有效。
+
 ### Phase 1 — 单 Agent 贾维斯 (核心)
 
 **目标**: 一个能自然对话、有记忆的单 Agent 系统
 
 - [x] 项目骨架搭建(目录结构、配置管理)
-- [x] LangGraph 基础 StateGraph
+- [x] LangGraph 基础 StateGraph（v1.8 移除，由内置编排取代）
 - [x] Persona 层(系统提示词 + 对话管理)
 - [x] 基础记忆层(短期 + 长期画像,含衰减)
 - [x] CLI 交互界面
@@ -763,8 +783,8 @@ python -m jarvis.main
 
 | 决策 | 选项 | 选择 | 理由 |
 |------|------|------|------|
-| 编排架构 | 层级 vs 黑板 vs 事件驱动 | 层级编排 | 功能强,LangGraph 原生适配,用户不感知多Agent |
-| Agent 框架 | LangGraph vs CrewAI vs AutoGen | LangGraph | 灵活性最高,状态管理好,支持并行 |
+| 编排架构 | 层级 vs 黑板 vs 事件驱动 | 层级编排 | 功能强,用户不感知多Agent |
+| Agent 框架 | LangGraph vs CrewAI vs AutoGen vs 内置 | 内置 | 初版用 LangGraph 验证。实际流程是规则路由加只读并行查询，内置实现已经够用，v1.8 移除了没有使用的依赖 |
 | 主动性策略 | 默认主动 vs 默认被动 vs 开关控制 | Proactivity Toggle | 用户要求开始不主动,授权后主动 |
 | 人格风格 | 英式冷幽默 vs 温柔从容 | 温柔从容 | 用户偏好 |
 | 对话门面 | 统一 Persona vs Agent 各自回复 | 统一 Persona | 保证"像一个人说话" |

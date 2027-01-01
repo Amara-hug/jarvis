@@ -13,6 +13,7 @@ class LongTermMemoryTests(unittest.TestCase):
         self._temp_dir = tempfile.TemporaryDirectory()
         config.SQLITE_PATH = os.path.join(self._temp_dir.name, "jarvis-test.db")
         self.memory = LongTermMemory()
+        self.memory._execute("PRAGMA synchronous=OFF")
 
     def tearDown(self):
         conn = getattr(self.memory._local, "conn", None)
@@ -43,8 +44,8 @@ class LongTermMemoryTests(unittest.TestCase):
         store = LongTermMemory()
         try:
             self.assertEqual(len(store.get_recent_conversation("a")), 3)
-            context = store.get_conversation_context("a", "资料")
-            self.assertEqual([t["content"] for t in context], ["保留历史"])
+            context, related = store.get_conversation_context("a", "资料")
+            self.assertEqual(([t["content"] for t in context], related), (["保留历史"], []))
             if store._fts:
                 self.assertEqual(store._execute("SELECT count(*) FROM conversation_search").fetchone()[0], 1)
         finally:
@@ -68,11 +69,66 @@ class LongTermMemoryTests(unittest.TestCase):
             self.memory.save_exchange(
                 "desktop", f"req-{index}", f"普通消息 {index}", f"普通回复 {index}"
             )
-        context = self.memory.get_conversation_context(
-            "desktop", "量子蓝图的代号是什么", recent_limit=4, semantic_limit=3,
-            token_budget=1000,
+        recent, related = self.memory.get_conversation_context(
+            "desktop", "量子蓝图的代号是什么", recent_limit=4, token_budget=1000,
         )
-        self.assertTrue(any("星河" in turn["content"] for turn in context))
+        self.assertEqual([turn["content"] for turn in recent], ["普通消息 7", "普通回复 7"])
+        # The reply comes along, because the answer is often there.
+        self.assertEqual([turn["content"] for turn in related], ["我的量子蓝图代号叫星河", "我记住了。"])
+
+    def test_one_rare_word_finds_an_old_message_and_frequent_ones_do_not(self):
+        self.memory.save_exchange("a", "cat", "我养了一只猫叫豆豆", "名字真可爱。")
+        self.memory.save_exchange("a", "test", "跑一下单元测试的命令是什么", "python -m unittest")
+        for index in range(60):
+            self.memory.save_exchange("a", str(index), f"打开网页 {index}", "已经打开网页。")
+
+        def found(question):
+            _, related = self.memory.get_conversation_context("a", question, token_budget=4000)
+            return [turn["content"] for turn in related]
+
+        self.assertEqual(found("我的猫叫什么"), ["我养了一只猫叫豆豆", "名字真可爱。"])
+        self.assertEqual(found("单元测试怎么跑"), ["跑一下单元测试的命令是什么", "python -m unittest"])
+        for question in ("打开网页", "继续", "现在几点了", "好的，谢谢你", ""):
+            self.assertEqual(found(question), [], question)
+
+    def test_a_frequent_word_stays_frequent_in_a_very_long_conversation(self):
+        now = "2027-01-01T00:00:00+00:00"
+        rows = [("a", "user", "打开网页" if n % 10 == 0 else f"消息 {n}", str(n), now) for n in range(6000)]
+        rows[3] = ("a", "user", "保险柜的密码是 4071", "3", now)
+        conn = self.memory._get_conn()
+        conn.executemany("INSERT INTO conversation_turns (conversation_id, role, content, request_id, created_at) "
+                         "VALUES (?, ?, ?, ?, ?)", rows)
+        conn.commit()
+        store = LongTermMemory()  # Adds the new rows to the search index.
+        try:
+            self.assertEqual(store.search_conversation("a", "打开网页"), [])
+            self.assertEqual([row["content"] for row in store.search_conversation("a", "打开保险柜")],
+                             ["保险柜的密码是 4071"])
+        finally:
+            store._get_conn().close()
+
+    def test_excerpt_shows_the_part_that_matches(self):
+        self.memory.save_exchange("a", "long", "开头" * 200 + "保险柜的密码是 4071" + "结尾" * 200, "好")
+        for index in range(30):
+            self.memory.save_exchange("a", str(index), f"消息 {index}", "回复")
+        _, related = self.memory.get_conversation_context("a", "保险柜密码多少", token_budget=4000)
+        self.assertIn("4071", related[0]["content"])
+        self.assertLessEqual(len(related[0]["content"]), 162)
+
+    def test_beginning_of_the_history_stays_the_same_for_many_questions(self):
+        start, beginnings = None, []
+        for index in range(80):
+            recent, _ = self.memory.get_conversation_context("a", "你好", start_id=start, token_budget=4000)
+            self.assertLessEqual(sum(estimate_token_count(t["content"]) + 6 for t in recent), 4000)
+            self.assertLessEqual(len(recent), 80)
+            if recent:
+                self.assertEqual(recent[0]["role"], "user")
+                start = recent[0]["id"]
+                beginnings.append(start)
+            self.memory.save_exchange("a", str(index), f"第 {index} 个问题", "答" * 60)
+        self.assertGreaterEqual(len(recent), 20)
+        # Dropping one exchange per question would give more than 50 different beginnings.
+        self.assertLessEqual(len(set(beginnings)), 8)
 
     def test_reminders_survive_a_new_store_instance(self):
         reminder_id = self.memory.create_reminder("喝水", 100.0)
@@ -93,10 +149,11 @@ class LongTermMemoryTests(unittest.TestCase):
 
     def test_long_chinese_reply_stays_in_budget(self):
         self.memory.save_exchange("a", "r1", "测试", "长" * 5000 + "结束")
-        turns = self.memory.get_conversation_context("a", "长", token_budget=1000)
+        turns, _ = self.memory.get_conversation_context("a", "长", token_budget=1000)
         self.assertTrue(turns[-1]["content"].endswith("结束"))
         self.assertLessEqual(sum(estimate_token_count(t["content"]) + 6 for t in turns), 1000)
-        self.assertEqual(self.memory.get_conversation_context("a", "测试", token_budget=0), [])
+        for budget in (0, -5):
+            self.assertEqual(self.memory.get_conversation_context("a", "测试", token_budget=budget), ([], []))
 
     def test_search_is_case_insensitive_and_scoped_even_without_fts(self):
         self.memory.save_exchange("a", "r1", "PyCharm 的项目叫 Blue_Plan", "没问题")

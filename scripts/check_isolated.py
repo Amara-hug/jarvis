@@ -24,7 +24,8 @@ def copy_project(work: Path):
     """Copy only application code, assets and tests. No runtime data or .env files."""
     for name in ("jarvis", "tests"):
         shutil.copytree(ROOT / name, work / name, ignore=PRIVATE)
-    shutil.copy2(ROOT / ".env.example", work)
+    for name in (".env.example", "start_jarvis.pyw"):
+        shutil.copy2(ROOT / name, work)
     (work / "scripts").mkdir()
     shutil.copy2(ROOT / "scripts/setup_local_speech.py", work / "scripts")
 

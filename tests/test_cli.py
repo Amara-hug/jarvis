@@ -20,8 +20,9 @@ class CliTests(unittest.TestCase):
         self.llm = self.replace(cli, "get_llm").return_value
         self.extract = self.replace(cli, "extract_memories", return_value={"detected": "tired", "extractions": []})
         self.replace(cli, "save_extracted_memories")
-        self.prompt = self.replace(cli, "build_system_prompt", return_value="system")
+        self.replace(cli, "build_system_prompt", return_value="system")
         self.replace(cli, "_background").submit.side_effect = lambda run, *args: run(*args)
+        self.replace(cli.backup, "run_safely")
         self.replace(config, "DEEPSEEK_API_KEY", "offline-test")
 
     def replace(self, target, name, *args, **kwargs):
@@ -56,9 +57,11 @@ class CliTests(unittest.TestCase):
         self.assertIn("（联网查询）", text)
         self.assertIn("明天晴\n", text)
         self.assertIn("https://example.invalid/w", text)
-        self.assertEqual([m["content"] for m in self.messages()], ["明天天气", "明天晴", "后天呢"])
+        *history, question = [m["content"] for m in self.messages()]
+        self.assertEqual(history, ["明天天气", "明天晴"])
         # The mood found after the first exchange shapes the second one.
-        self.assertEqual([c.args[0] for c in self.prompt.call_args_list], ["neutral", "tired"])
+        self.assertRegex(question, r"^【背景】\n现在是 [^【]*疲惫[^【]*【用户说】\n后天呢$")
+        self.assertNotIn("疲惫", self.messages(0)[-1]["content"])
 
     def test_stopped_or_failed_reply_is_not_part_of_the_next_question(self):
         def interrupted(**kwargs):
@@ -74,7 +77,8 @@ class CliTests(unittest.TestCase):
             self.assertNotIn("secret", text)
         self.llm.chat_with_tools.side_effect = lambda **kw: iter(["好", ("__done__", "好")])
         self.run_cli("第二个问题")
-        self.assertEqual([m["content"] for m in self.messages()], ["第二个问题"])
+        question, = [m["content"] for m in self.messages()]
+        self.assertTrue(question.endswith("【用户说】\n第二个问题"))
         self.extract.assert_called_once()
 
     def test_only_an_explicit_yes_approves(self):
@@ -97,8 +101,16 @@ class CliTests(unittest.TestCase):
 
     def test_long_history_drops_the_oldest_exchanges_first(self):
         history = [{"role": role, "content": text * 100} for text in "甲乙丙" for role in ("user", "assistant")]
-        self.assertEqual([m["content"][0] for m in cli.fit_history(history, 450)], ["乙", "乙", "丙", "丙"])
-        self.assertEqual(cli.fit_history(history, 150), [])
+        start = cli.steady_start(history, 450, None)
+        self.assertEqual([m["content"][0] for m in history[start:]], ["丙", "丙"])
+        # Nothing is dropped while the window still has room.
+        self.assertEqual(cli.steady_start(history, 450, 2), 2)
+        self.assertEqual(cli.steady_start(history, 150, 2), len(history))
+
+    def test_a_copy_of_the_database_is_made_in_the_background(self):
+        with patch.object(cli.backup, "run_safely") as copy:
+            self.run_cli("/exit")
+        copy.assert_called_once_with()
 
     def test_local_commands_do_not_need_a_key_or_a_model(self):
         self.replace(config, "DEEPSEEK_API_KEY", "")

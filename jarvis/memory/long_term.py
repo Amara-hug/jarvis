@@ -5,12 +5,15 @@ import json
 import math
 import re
 import sqlite3
+import time
 import uuid
 import threading
+from collections import Counter
 from datetime import datetime, timezone
 
+from jarvis import backup
 from jarvis.config import config
-from jarvis.reminders import next_occurrence, occurrences
+from jarvis.reminders import next_occurrence, occurrences, on_a_workday
 
 
 def estimate_token_count(text: str) -> int:
@@ -35,6 +38,48 @@ def semantic_terms(text: str) -> set[str]:
     return terms
 
 
+# Found in almost every message. Two of these together say nothing about its topic.
+_COMMON = frozenset("的了是在我你他她它们这那有没不很也都就还吗呢吧啊么什怎样为个些多少几上下次好谢请帮给把被让"
+                    "会能可要想说看做来去到和与或但一今明昨天现时候知道觉得以后前再又才只最更问告诉叫继续")
+
+
+def topic_terms(text: str) -> set[str]:
+    return {term for term in semantic_terms(text) if not _COMMON.issuperset(term)}
+
+
+def _excerpt(text: str, wanted: set[str], width: int = 160) -> str:
+    """The part of a message that shares most words with the question, on one line."""
+    flat = " ".join(text.split())
+    lower = flat.lower()
+    places = [place for place in map(lower.find, wanted) if place >= 0]
+    best = max(places, key=lambda p: sum(p <= q < p + width for q in places), default=0)
+    start = max(0, min(best - width // 4, len(flat) - width))
+    return "…" * (start > 0) + flat[start:start + width] + "…" * (start + width < len(flat))
+
+
+def steady_start(messages: list[dict], budget: int, start: int | None, limit: int = 80) -> int:
+    """Index of the first message to send along with the next question.
+
+    DeepSeek bills a repeated beginning at a thirtieth of the normal price. So the start
+    stays where it was until the window is full, and then a third is dropped at once.
+    Dropping one exchange per question would change the beginning every time.
+    """
+    costs = [estimate_token_count(message["content"]) + 6 for message in messages]
+    if start is not None and len(messages) - start <= limit and sum(costs[start:]) <= budget:
+        return start
+    for room, count in ((budget * 2 // 3, limit * 2 // 3), (budget, limit)):
+        first = len(messages)
+        for index in range(len(messages) - 1, max(-1, len(messages) - 1 - count), -1):
+            room -= costs[index]
+            if room < 0:
+                break
+            if messages[index]["role"] == "user":
+                first = index
+        if first < len(messages):
+            return first
+    return len(messages)
+
+
 def _index_terms(text: str) -> str:
     # Feed the same Chinese bigrams and English words to FTS and the ranker.
     # Include individual characters so one-character searches still work.
@@ -47,7 +92,11 @@ class LongTermMemory:
     def __init__(self):
         self._local = threading.local()
         self._db_path = config.SQLITE_PATH
+        notice = backup.repair(self._db_path)
         self._init_tables()
+        if notice:
+            # Every version shows due reminders and keeps them until they are acknowledged.
+            self.create_reminder(notice, time.time())
 
     def _get_conn(self):
         """获取当前线程的 SQLite 连接 (线程安全)."""
@@ -173,6 +222,12 @@ class LongTermMemory:
         # Earlier versions ignore this column, so switching back stays possible.
         if "repeat" not in {row["name"] for row in conn.execute("PRAGMA table_info(reminders)")}:
             conn.execute("ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT ''")
+        # Saved by a version that did not know this holiday.
+        for row in conn.execute("SELECT id, fire_at, repeat FROM reminders "
+                                "WHERE status = 'pending' AND repeat = 'weekdays'").fetchall():
+            moved = on_a_workday(row["fire_at"], row["repeat"])
+            if moved != row["fire_at"]:
+                conn.execute("UPDATE reminders SET fire_at = ? WHERE id = ?", (moved, row["id"]))
         conn.commit()
         self._fts = bool(conn.execute(
             "SELECT sqlite_compileoption_used('ENABLE_FTS5')"
@@ -376,25 +431,28 @@ class LongTermMemory:
     def search_conversation(self, conversation_id: str, query: str,
                             limit: int = 5,
                             exclude_ids: set[int] | None = None) -> list[dict]:
-        """Hybrid lexical/recency retrieval that works for Chinese without models."""
-        query_terms = semantic_terms(query)
-        if not query_terms or limit <= 0:
+        """Find messages on the same topic. Works for Chinese without any model.
+
+        The words shared with the query have to be telling: at most one message in twenty
+        contains all of them. So one rare word is enough, while frequent ones are not.
+        """
+        wanted = topic_terms(query)
+        if not wanted or limit <= 0:
             return []
-        normalized_query = query.lower().strip()
-        terms = sorted(query_terms, key=lambda term: (-len(term), term))[:64]
+        terms = sorted(wanted, key=lambda term: (-len(term), term))[:64]
         if self._fts:
             # Quoting treats words such as AND/OR/NOT as literal search terms.
+            # The best matches come first, so that frequent words cannot crowd out a rare one.
             match = " OR ".join(f'"{term}"' for term in terms)
             rows = self._execute(
                 """SELECT t.id, t.role, t.content, t.request_id, t.created_at
                    FROM conversation_search
                    JOIN conversation_turns AS t ON t.id = conversation_search.rowid
                    WHERE conversation_search MATCH ? AND t.conversation_id = ? AND t.include_in_context = 1
-                   ORDER BY conversation_search.rowid DESC LIMIT 500""",
+                   ORDER BY conversation_search.rank LIMIT 500""",
                 (match, conversation_id),
             ).fetchall()
         else:
-            terms = terms[:12] + [normalized_query]
             where = " OR ".join("instr(lower(content), ?) > 0" for _ in terms)
             rows = self._execute(
                 f"""SELECT id, role, content, request_id, created_at
@@ -403,59 +461,80 @@ class LongTermMemory:
                     ORDER BY id DESC LIMIT 500""",
                 (conversation_id, *terms),
             ).fetchall()
-        excluded = exclude_ids or set()
-        ranked: list[tuple[float, dict]] = []
-        for age, row in enumerate(rows):
-            item = dict(row)
-            if item["id"] in excluded:
-                continue
-            terms = semantic_terms(item["content"])
-            overlap = len(query_terms & terms)
-            if not overlap and normalized_query not in item["content"].lower():
-                continue
-            similarity = overlap / math.sqrt(max(1, len(query_terms) * len(terms)))
-            phrase_bonus = 0.35 if normalized_query in item["content"].lower() else 0.0
-            recency_bonus = 0.12 / (1 + age * 0.04)
-            ranked.append((similarity + phrase_bonus + recency_bonus, item))
-        ranked.sort(key=lambda pair: (pair[0], pair[1]["id"]), reverse=True)
-        return [item for _, item in ranked[:max(0, limit)]]
-
-    def get_conversation_context(self, conversation_id: str, query: str,
-                                 recent_limit: int = 24,
-                                 semantic_limit: int = 6,
-                                 token_budget: int | None = None) -> list[dict]:
-        recent = self.get_recent_conversation(conversation_id, recent_limit, for_context=True)
-        recent_ids = {item["id"] for item in recent}
-        relevant = self.search_conversation(
-            conversation_id, query, semantic_limit, recent_ids
-        )
-        combined = {item["id"]: item for item in relevant + recent}
-        ordered = sorted(combined.values(), key=lambda item: item["id"])
-        budget = config.MAX_CONTEXT_TOKENS if token_budget is None else token_budget
-        selected: list[dict] = []
-        used = 0
-        for item in reversed(ordered):
-            if budget - used <= 6:
+        total, = self._execute("SELECT count(*) FROM conversation_turns "
+                               "WHERE conversation_id = ? AND include_in_context = 1", (conversation_id,)).fetchone()
+        # In a short conversation no word is frequent yet. In a very long one the limit above hides some matches.
+        total = min(max(total, 100), 5000)
+        shared = [(row, wanted & (semantic_terms(row["content"]) | set(row["content"].lower()))) for row in rows]
+        count = Counter(term for _, words in shared for term in words)
+        shared.sort(key=lambda pair: (sum(math.log(total / count[term]) for term in pair[1]), pair[0]["id"]),
+                    reverse=True)
+        found: list[dict] = []
+        for row, words in shared:
+            if len(found) == limit:
                 break
-            cost = estimate_token_count(item["content"]) + 6
-            if selected and used + cost > budget:
-                continue
-            if not selected and cost > budget:
-                # Truncate by estimated tokens. A Chinese character can cost a
-                # full token, so cutting by a fixed character ratio overshoots.
-                text = item["content"]
-                low, high = 0, len(text)
-                while low < high:
-                    mid = (low + high + 1) // 2
-                    if estimate_token_count(text[-mid:]) + 6 <= budget:
-                        low = mid
-                    else:
-                        high = mid - 1
-                item = {**item, "content": text[-low:] if low else ""}
-                cost = estimate_token_count(item["content"]) + 6
-            selected.append(item)
-            used += cost
-        return list(reversed(selected))
+            # In a long query a single shared word is a coincidence.
+            if (len(words) * 12 >= len(wanted) and row["id"] not in (exclude_ids or ())
+                    and sum(words <= others for _, others in shared) * 20 <= total
+                    and all(row["content"] != other["content"] for other in found)):
+                found.append(dict(row))
+        return found
+
+    def get_conversation_context(self, conversation_id: str, query: str, *,
+                                 start_id: int | None = None, recent_limit: int = 80,
+                                 related_limit: int = 5,
+                                 token_budget: int | None = None) -> tuple[list[dict], list[dict]]:
+        """Return the recent messages to send, and excerpts of older ones on the same topic.
+
+        Pass the ID of the first message from the previous call as start_id.
+        """
+        budget = config.MAX_CONTEXT_TOKENS if token_budget is None else token_budget
+        # The excerpts change with every question, so they are kept apart and few.
+        related_budget = budget // 8
+        budget -= related_budget
+        if budget <= 6:
+            return [], []
+        recent = self.get_recent_conversation(conversation_id, recent_limit, for_context=True)
+        start = next((i for i, row in enumerate(recent) if row["id"] == start_id), None)
+        first = steady_start(recent, budget, start, recent_limit)
+        if recent and first == len(recent):
+            # Not even the last exchange fits. The end of the last message helps most.
+            last = recent[-1]
+            recent = [{**last, "content": self._tail(last["content"], budget)}]
+        else:
+            recent = recent[first:]
+
+        wanted = topic_terms(query)
+        known = {row["id"] for row in recent}
+        related = {}
+        for row in self.search_conversation(conversation_id, query, related_limit, known):
+            # The question may hold the matching word and the reply the answer, or the other way round.
+            pair = self._execute(
+                "SELECT id, role, content, created_at FROM conversation_turns "
+                "WHERE id = ? OR (conversation_id = ? AND request_id = ?)",
+                (row["id"], conversation_id, row["request_id"]),
+            ).fetchall()
+            new = {part["id"]: {**part, "content": _excerpt(part["content"], wanted)}
+                   for part in pair if part["id"] not in known}
+            related_budget -= sum(estimate_token_count(part["content"]) + 12
+                                  for key, part in new.items() if key not in related)
+            if related_budget < 0:
+                break
+            related.update(new)
+        return recent, [related[key] for key in sorted(related)]
+
+    @staticmethod
+    def _tail(text: str, budget: int) -> str:
+        # Cut by estimated tokens. A Chinese character can cost a full token,
+        # so cutting by a fixed character ratio overshoots.
+        low, high = 0, len(text)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if estimate_token_count(text[-mid:]) + 6 <= budget:
+                low = mid
+            else:
+                high = mid - 1
+        return text[-low:] if low else ""
 
     def clear_conversation(self, conversation_id: str | None = None):
         """Remove the messages together with the topic and mood notes derived from them."""

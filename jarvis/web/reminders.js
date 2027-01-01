@@ -148,7 +148,7 @@ window.jarvisReminders = (() => {
         <label>内容<input id="reminderMessage" type="text" maxlength="500" required autocomplete="off" autofocus></label>
         <label>时间<input id="reminderAt" type="datetime-local" required></label>
         <label>重复<select id="reminderRepeat">
-          <option value="">不重复</option><option value="daily">每天</option><option value="weekdays">工作日（周一至周五）</option>
+          <option value="">不重复</option><option value="daily">每天</option><option value="weekdays">工作日（避开法定节假日）</option>
           <option value="weekly">每周</option><option value="monthly">每月</option></select></label>
         <button type="submit">添加提醒</button>
       </form>
@@ -170,7 +170,7 @@ window.jarvisReminders = (() => {
         });
         field('#reminderMessage').value = '';
         field('#reminderRepeat').value = '';
-        return '已添加，' + saved.when + ' 提醒';
+        return '已添加，' + saved.when + ' 提醒' + saved.note;
       });
     };
     field('#reminderNotify').onclick = async event => {
