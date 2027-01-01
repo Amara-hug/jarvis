@@ -92,6 +92,10 @@ def main():
                     failed.append((waiting[future], output))
     for name, output in failed:
         print(f"\n===== {name} =====\n{output}")
+        if os.environ.get("GITHUB_ACTIONS"):
+            # Shows the reason on the page of the run. Only signed-in users can open the full log.
+            text = output.strip()[-6000:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+            print(f"::error title={name}::{text}")
     print(f"\n{total} tests in {len(jobs)} groups, " + (f"{len(failed)} groups failed" if failed else "all passed"))
     return 1 if failed else 0
 
