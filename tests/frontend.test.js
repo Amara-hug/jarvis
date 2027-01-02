@@ -7,7 +7,7 @@ const vm = require('node:vm');
 function element(canvas = {}) {
   const classes = new Set();
   return {
-    children: [], value: '', dataset: {}, style: {},
+    children: [], value: '', dataset: {}, style: { setProperty(name, value) { this[name] = value; } },
     classList: {
       add: key => classes.add(key), remove: key => classes.delete(key),
       contains: key => classes.has(key),
@@ -310,7 +310,7 @@ test('web can finish a chat, speak the result and clear only the web history', a
   ctx.removeEmptyState = ctx.refreshProfile = () => {};
   ctx.addMessage = () => ({ querySelector: () => bubble });
   ctx.speakText = text => calls.push(text);
-  ctx.confirm = () => true;
+  ctx.ask = async () => true;
   ctx.fetch = async (url, options) => {
     if (url === '/api/chat') {
       calls.push(JSON.parse(options.body).conversation_id);
@@ -566,7 +566,7 @@ function webVoice() {
   ctx.addMessage = () => ({ querySelector: element });
   ctx.speakText = (_, onEnd) => callbacks.push(onEnd);
   ctx.speechSynthesis = { cancel() {} };
-  ctx.confirm = () => true;
+  ctx.ask = async () => true;
   ctx.fetch = async url => url === '/api/chat'
     ? stream('event: done\ndata: {"text":"收到"}\n\n') : { ok: true };
   ctx.setTimeout = fn => timers.push(fn);
@@ -1063,13 +1063,15 @@ test('immersive status panel shows measured values and admits what it does not k
   const answer = data => { ctx.fetch = async () => ({ ok: true, json: async () => data }); };
   answer({ cpu: 12, memory: 93, model: 'deepseek-v4-pro', voice: 'local' });
   await ctx.updateSystemStatus();
-  assert.deepEqual(read(), ['12%', '93% !', 'deepseek-v4-pro', 'LOCAL']);
+  assert.deepEqual(read(), ['12%', '93% !', 'deepseek-v4-pro', '本地']);
+  assert.equal(byId('meterMemory').style['--value'], '93%');
   answer({ model: '', voice: 'none' });
   await ctx.updateSystemStatus();
-  assert.deepEqual(read(), ['--', '--', 'NO API KEY !', 'UNAVAILABLE !']);
+  assert.deepEqual(read(), ['--', '--', '未配置密钥 !', '不可用 !']);
   ctx.fetch = async () => { throw new Error('offline'); };
   await ctx.updateSystemStatus();
   assert.deepEqual(read(), ['--', '--', '--', '--']);
+  assert.equal(byId('meterMemory').style['--value'], '0%');
 });
 
 test('pet chimes on the full hour in the daytime only, and never when muted or busy', () => {
@@ -1080,4 +1082,91 @@ test('pet chimes on the full hour in the daytime only, and never when muted or b
   assert.equal(allowed(10, 7), false);
   assert.equal(allowed(10, 0, 'voiceEnabled = false'), false);
   assert.equal(allowed(10, 0, 'currentState = STATE.LISTENING'), false);
+});
+
+test('pages contain every element that their scripts look up and every file they load', () => {
+  for (const name of ['index', 'immersive', 'pet']) {
+    const html = fs.readFileSync('jarvis/web/' + name + '.html', 'utf8');
+    for (const [, id] of html.matchAll(/getElementById\(["']([\w-]+)["']\)/g)) {
+      assert.ok(html.includes(`id="${id}"`), name + ' is missing #' + id);
+    }
+    for (const [, id] of html.matchAll(/href="#([\w-]+)"/g)) assert.ok(html.includes(`id="${id}"`), id);
+    for (const [, file] of html.matchAll(/"\/static\/([\w.-]+)"/g)) {
+      assert.ok(fs.existsSync('jarvis/web/' + file), name + ' loads a missing file ' + file);
+    }
+    const ids = html.replace(/<script[\s\S]*?<\/script>/g, '').match(/ id="[\w-]+"/g);
+    assert.equal(ids.length, new Set(ids).size, name + ' uses an id twice');
+  }
+});
+
+test('web asks inside the page and only the confirming button agrees', async () => {
+  for (const [press, expected] of [['允许一次', true], ['拒绝', false], ['', false]]) {
+    const { ctx } = page('index');
+    const dialog = fakeDialog(ctx);
+    dialog.close = () => dialog.onclose();
+    ctx.document.body.appendChild = node => { node.parentNode = { children: [node] }; };
+    const answer = ctx.ask('需要你的确认', '读取剪贴板', '允许一次', '拒绝');
+    assert.ok(dialog.shown);
+    const [heading, detail, footer] = dialog.children;
+    assert.deepEqual([heading.textContent, detail.textContent], ['需要你的确认', '读取剪贴板']);
+    // The button that receives the focus must be the harmless one.
+    assert.deepEqual(footer.children.map(node => node.textContent), ['拒绝', '允许一次']);
+    const button = footer.children.find(node => node.textContent === press);
+    if (button) button.onclick();
+    else dialog.onclose(); // Escape closes a dialog without pressing anything.
+    assert.equal(await answer, expected);
+  }
+});
+
+test('web passes the answer to a tool request on to the server', async () => {
+  for (const allowed of [true, false]) {
+    const { ctx, input } = webVoice();
+    const decisions = [];
+    ctx.ask = async (title, detail) => { decisions.push(detail); return allowed; };
+    ctx.fetch = async (url, options) => {
+      if (url !== '/api/chat') {
+        decisions.push([url, JSON.parse(options.body).approved]);
+        return { ok: true, json: async () => ({ status: allowed ? 'approved' : 'denied' }) };
+      }
+      return stream('event: approval\ndata: {"approval_id":"a1","detail":"读取剪贴板"}\n\n' +
+        'event: done\ndata: {"text":"好"}\n\n');
+    };
+    input.value = '看看剪贴板';
+    await ctx.sendMessage();
+    assert.deepEqual(decisions, ['读取剪贴板', ['/api/approvals/a1', allowed]]);
+  }
+});
+
+test('immersive lists the next reminders without collecting them', async () => {
+  const { ctx, byId } = page('immersive');
+  const read = () => byId('upcomingList').children.map(row =>
+    row.children.length ? row.children.map(node => node.textContent) : row.textContent);
+  const item = (message, repeat_label = '') => ({ message, when: '明天 09:00', repeat_label });
+  const calls = reminderServer(ctx, {
+    'GET /api/reminders': { reminders: [item('<b>周会</b>', '每周四'), item('二'), item('三'), item('四'), item('五')] },
+  });
+  await ctx.updateUpcoming();
+  assert.deepEqual(read(), [['<b>周会</b>', '明天 09:00，每周四'], ['二', '明天 09:00'], ['三', '明天 09:00'], ['四', '明天 09:00']]);
+  assert.deepEqual(calls.map(call => call.slice(0, 2)), [['GET', '/api/reminders']]);
+  reminderServer(ctx);
+  await ctx.updateUpcoming();
+  assert.deepEqual(read(), ['没有待提醒的事项。']);
+  ctx.fetch = async () => { throw new Error('offline'); };
+  await ctx.updateUpcoming();
+  assert.deepEqual(read(), ['暂时无法读取提醒。']);
+});
+
+test('every view says when the connection is lost and when it is back', async () => {
+  for (const [name, check, label] of [['index', 'checkServer', 'serverState'],
+    ['immersive', 'checkServerHealth', 'serverState'], ['pet', 'checkServerHealth', 'petStateLabel']]) {
+    const { ctx, byId } = page(name);
+    ctx.fetch = async () => { throw new Error('offline'); };
+    await ctx[check]();
+    assert.equal(byId(label).textContent, '连接已中断', name);
+    assert.ok(ctx.document.body.classList.contains('offline'), name);
+    ctx.fetch = async () => ({ ok: true });
+    await ctx[check]();
+    assert.notEqual(byId(label).textContent, '连接已中断', name);
+    assert.ok(!ctx.document.body.classList.contains('offline'), name);
+  }
 });

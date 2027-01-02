@@ -91,9 +91,9 @@ window.jarvisProactive = (() => {
         <header><h2 id="proactiveTitle">主动管家</h2><button type="button" aria-label="关闭" class="close">×</button></header>
         <p>22:00 至次日 08:00 免打扰。手动设置的提醒照常触发。</p>
         <fieldset disabled>
-          <label>每日提醒总结<input id="dailyEnabled" type="checkbox"></label>
+          <label>每日提醒总结<input id="dailyEnabled" class="switch" type="checkbox"></label>
           <label>总结时间<input id="summaryTime" type="time" min="08:00" max="21:59" required></label>
-          <label>习惯建议与提醒<input id="habitsEnabled" type="checkbox"></label>
+          <label>习惯建议与提醒<input id="habitsEnabled" class="switch" type="checkbox"></label>
           <p>启用后在本机分析近 28 天已触发的提醒。只提醒你确认过的习惯。关闭后暂停学习和通知，保留已做的选择。</p>
           <h3>提醒习惯</h3><div id="habitRules"></div>
         </fieldset>

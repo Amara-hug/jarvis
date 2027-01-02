@@ -1,37 +1,44 @@
-/* Shared by the 主动管家, 提醒 and 用量和余额 panels. */
+/* Shared by the 主动管家, 提醒 and 用量和余额 panels. The colours come from theme.css. */
 :is(#proactivePanel, #reminderPanel, #usagePanel) {
-  color-scheme: dark;
-  color: #e2edf4;
-  background: #111c27;
-  border: 1px solid #344954;
+  color: var(--text);
+  background: var(--deck);
+  border: 1px solid var(--line-strong);
   border-radius: 18px;
-  width: min(454px, calc(100vw - 32px));
+  width: min(480px, calc(100vw - 32px));
   max-height: calc(100vh - 48px);
   margin: auto;
-  padding: 22px 24px 14px;
+  padding: 22px 24px 18px;
   overflow: auto;
-  font: 14px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif;
+  font: 14px/1.6 var(--ui);
   text-align: left;
   pointer-events: auto;
 }
-:is(#proactivePanel, #reminderPanel, #usagePanel)::backdrop { background: #030912aa; backdrop-filter: blur(5px); }
+:is(#proactivePanel, #reminderPanel, #usagePanel)::backdrop { background: rgba(4, 7, 18, .7); }
 :is(#proactivePanel, #reminderPanel, #usagePanel) :is(header, label, .habit-rule) { display: flex; align-items: center; gap: 8px; }
 :is(#proactivePanel, #reminderPanel, #usagePanel) :is(header, label) { justify-content: space-between; }
 :is(#proactivePanel, #reminderPanel, #usagePanel) h2 { font-size: 19px; font-weight: 600; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) h3 { margin-top: 22px; font-size: 14px; color: #90dfd6; }
+:is(#proactivePanel, #reminderPanel, #usagePanel) h3 { margin-top: 24px; font-size: 14px; font-weight: 600; }
 :is(#proactivePanel, #reminderPanel, #usagePanel) fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) label { min-height: 46px; border-bottom: 1px solid #263846; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) input { accent-color: #7cd7c8; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) input[type="checkbox"] { width: 17px; height: 17px; cursor: pointer; }
+:is(#proactivePanel, #reminderPanel, #usagePanel) label { min-height: 50px; border-bottom: 1px solid var(--line); }
 :is(#proactivePanel, #reminderPanel, #usagePanel) :is(button, select, input:not([type="checkbox"])) {
-  background: #1a303b; border: 1px solid #32505c; color: #b3ede4;
-  padding: 5px 9px; border-radius: 7px; font: inherit; cursor: pointer;
+  background: var(--raise); border: 1px solid var(--line-strong); color: var(--text);
+  min-height: 34px; padding: 4px 12px; border-radius: 9px; font: inherit;
 }
-:is(#proactivePanel, #reminderPanel, #usagePanel) button:hover { background: #26505e; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) button.close { font-size: 21px; line-height: 1; background: none; border: none; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) :is(p, small, #habitRules, footer) { color: #a3bac9; font-size: 12px; }
+:is(#proactivePanel, #reminderPanel, #usagePanel) button { cursor: pointer; }
+:is(#proactivePanel, #reminderPanel, #usagePanel) button:hover { border-color: var(--ice); }
+:is(#proactivePanel, #reminderPanel, #usagePanel) button[type="submit"] {
+  background: var(--ice); border-color: var(--ice); color: var(--on-ice); font-weight: 600;
+}
+:is(#proactivePanel, #reminderPanel, #usagePanel) button.close {
+  width: 36px; height: 36px; margin-right: -8px; padding: 0; font-size: 22px; line-height: 1;
+  background: none; border: none; color: var(--soft);
+}
+:is(#proactivePanel, #reminderPanel, #usagePanel) button.close:hover { background: var(--raise); color: var(--text); }
+:is(#proactivePanel, #reminderPanel, #usagePanel) :is(p, small, #habitRules, footer) { color: var(--soft); font-size: 13px; }
 :is(#proactivePanel, #reminderPanel, #usagePanel) :is(p, #habitRules) { margin: 8px 0; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) .habit-rule { padding: 10px 0; border-bottom: 1px solid #263846; }
+:is(#proactivePanel, #reminderPanel, #usagePanel) .habit-rule { padding: 10px 0; border-bottom: 1px solid var(--line); }
+:is(#proactivePanel, #reminderPanel, #usagePanel) .habit-rule:last-child { border-bottom: 0; }
 :is(#proactivePanel, #reminderPanel, #usagePanel) .habit-rule > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) strong { display: block; color: #e2edf4; font-size: 14px; }
-:is(#proactivePanel, #reminderPanel, #usagePanel) footer { min-height: 20px; color: #90dfd6; }
+:is(#proactivePanel, #reminderPanel, #usagePanel) strong { display: block; color: var(--text); font-size: 14px; font-weight: 600; }
+:is(#proactivePanel, #reminderPanel, #usagePanel) footer { min-height: 20px; color: var(--ice); }
+:is(#proactivePanel, #reminderPanel, #usagePanel) footer:empty { min-height: 0; }

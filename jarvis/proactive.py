@@ -215,7 +215,7 @@ def review(store, task: ReviewTask, now=None, *, conversation_id=None):
             if rule["status"] != "dismissed":
                 label = "已确认" if rule["status"] == "confirmed" else "待确认"
                 lines.append(f"{rule['trigger']}  {rule['message']}（{label}，记录于 {rule['days']} 天）")
-        lines.append("在网页侧栏或沉浸模式 CONFIG 中打开「主动管家」管理提醒。")
+        lines.append("在网页侧栏或沉浸模式的设置中打开「主动管家」管理提醒。")
         return "\n".join(lines)
     day = now.date() - timedelta(days=int(task.mode == "yesterday"))
     return _daily(store, day) + _recap(store._get_conn(), day, conversation_id)

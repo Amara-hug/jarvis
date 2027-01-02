@@ -154,6 +154,13 @@ window.jarvisChat = (() => {
   };
   const toolStatus = state => '正在' + (toolLabels[state.slice(5)] || '执行 ' + state.slice(5)) + '…';
 
+  const statusLabels = {
+    planning: '正在执行本地任务', aggregating: '正在汇总结果', thinking: '正在思考', generating: '正在组织回答',
+    knowledge: '正在查阅资料', agenda: '正在查看日程', review: '正在整理总结', usage: '正在查询用量',
+    screen: '正在识别屏幕',
+  };
+  const statusText = state => state?.startsWith('tool:') ? toolStatus(state) : statusLabels[state] || '正在处理';
+
   // Sources come from a web search. Only ordinary web addresses become links.
   function showSources(container, sources) {
     const links = (sources || []).filter(item => /^https?:\/\//i.test(item?.url || ''));
@@ -178,5 +185,5 @@ window.jarvisChat = (() => {
   }
 
   return { events, decide, isTypingShortcut, isExpandCommand, captureCommand, drainSpeech,
-    toolStatus, showSources, requestId };
+    toolStatus, statusText, showSources, requestId };
 })();

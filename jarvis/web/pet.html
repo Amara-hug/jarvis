@@ -3,294 +3,142 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>J.A.R.V.I.S. Pet</title>
+<title>Jarvis 桌宠</title>
+<link rel="stylesheet" href="/static/theme.css">
 <style>
-  :root {
-    --cyan: #00d4ff;
-    --cyan-glow: rgba(0, 212, 255, 0.45);
-    --cyan-dim: rgba(0, 212, 255, 0.15);
-    --cyan-faint: rgba(0, 212, 255, 0.06);
-    --bg: #050510;
-    --danger: #e06060;
-    --success: #00ff88;
-  }
-
-  * { margin:0; padding:0; box-sizing:border-box; }
-
   body {
-    background: var(--bg);
-    overflow: hidden;
-    font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
-    width: 100vw; height: 100vh;
-    user-select: none; -webkit-user-select: none;
-    cursor: default;
-    -webkit-app-region: drag;
+    width: 100vw; height: 100vh; overflow: hidden; cursor: default;
+    font: 12px/1.5 var(--ui); color: var(--text);
+    background: radial-gradient(circle at 50% 46%, #13244a, var(--night) 62%);
+    user-select: none; -webkit-user-select: none; -webkit-app-region: drag;
   }
+  /* The window has no frame of its own, so this line separates it from the desktop. */
+  body::after { content: ''; position: fixed; inset: 0; z-index: 70; border: 1px solid var(--line-strong); pointer-events: none; }
 
-  canvas#petCore {
-    position: fixed; inset: 0;
-    width: 100%; height: 100%;
-    z-index: 1;
-  }
-
-  /* ── Wake Flash ──────────────────────────── */
+  /* ── Core ────────────────────────────────── */
+  .pet-core { position: fixed; inset: 0; transition: transform .25s ease; }
+  .pet-core canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .pet-core img { position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px 0 0 -31px; pointer-events: none; }
+  /* Make room, so an answer never covers the core. */
+  body:has(.pet-text-overlay.visible, .pet-input-bar.visible) .pet-core { transform: translateY(-36px) scale(.78); }
+  body.offline .pet-core img { filter: grayscale(1) brightness(.7); }
   .wake-flash {
-    position: fixed; inset: 0;
-    z-index: 5; pointer-events: none;
-    background: radial-gradient(circle at center, rgba(0,212,255,0.35), transparent 70%);
-    opacity: 0; transition: opacity 0.12s;
+    position: fixed; inset: 0; z-index: 5; pointer-events: none; opacity: 0; transition: opacity .12s;
+    background: radial-gradient(circle at center, rgba(147, 212, 255, .35), transparent 70%);
   }
   .wake-flash.active { opacity: 1; }
 
-  /* ── HUD ──────────────────────────────────── */
-  .pet-hud-time {
-    position: fixed; top: 7px; left: 12px;
-    z-index: 10; pointer-events: none;
-    font-size: 10px; color: var(--cyan);
-    opacity: 0.65; letter-spacing: 1.5px;
-    text-shadow: 0 0 5px var(--cyan-glow);
-  }
+  /* ── Labels ──────────────────────────────── */
+  .pet-brand, .pet-hud-time { position: fixed; z-index: 11; top: 10px; pointer-events: none; font: 400 15px/1.3 var(--display); }
+  .pet-brand { left: 14px; }
+  .pet-hud-time { right: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .pet-state-readout { position: fixed; z-index: 11; bottom: 11px; left: 14px; right: 84px; display: flex; align-items: center; gap: 7px; }
+  .pet-state-readout span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--leaf); }
+  .status-dot.waking, .status-dot.speaking { background: var(--ice); }
+  .status-dot.thinking { background: var(--ice); animation: dotPulse 1s infinite; }
+  .status-dot.listening { background: var(--rose); animation: dotPulse 1s infinite; }
+  .status-dot.error { background: var(--soft); }
+  @keyframes dotPulse { 50% { opacity: .3; } }
 
-  .status-dot {
-    position: fixed; top: 8px; right: 12px;
-    z-index: 10;
-    width: 5px; height: 5px;
-    background: var(--success);
-    border-radius: 50%;
-    box-shadow: 0 0 5px var(--success);
-    transition: background 0.3s, box-shadow 0.3s;
-  }
-  .status-dot.waking    { background: #fff;        box-shadow: 0 0 10px #fff; }
-  .status-dot.listening { background: var(--danger); box-shadow: 0 0 7px var(--danger); animation: dotFast 0.6s infinite; }
-  .status-dot.thinking  { background: var(--cyan);   box-shadow: 0 0 7px var(--cyan);  animation: dotFast 0.3s infinite; }
-  .status-dot.speaking  { background: var(--cyan);   box-shadow: 0 0 9px var(--cyan); }
-  .status-dot.error     { background: #666;          box-shadow: 0 0 3px #666; }
-  @keyframes dotFast {
-    0%,100% { opacity: 1; }
-    50% { opacity: 0.15; }
-  }
-
-  /* ── Text Overlay ─────────────────────────── */
   .pet-text-overlay {
-    position: fixed; bottom: 30px;
-    left: 50%; transform: translateX(-50%);
-    z-index: 10; pointer-events: none;
-    font-size: 9px; color: var(--cyan);
-    max-width: 175px; text-align: center;
-    opacity: 0; transition: opacity 0.3s;
-    text-shadow: 0 0 5px var(--cyan-glow);
-    line-height: 1.4; letter-spacing: 0.5px;
+    position: fixed; z-index: 10; left: 10px; right: 10px; bottom: 40px; max-height: 69px; padding: 0 10px;
+    display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden;
+    font-size: 12.5px; line-height: 19px; overflow-wrap: anywhere; pointer-events: none;
+    /* The border keeps a long answer from showing half a line at the top. */
+    border: solid transparent; border-width: 6px 0; outline: 1px solid var(--line); outline-offset: -1px;
+    background: rgba(14, 21, 41, .94); border-radius: 10px;
+    opacity: 0; transition: opacity .2s;
   }
-  .pet-text-overlay.visible { opacity: 0.75; }
+  .pet-text-overlay.visible { opacity: 1; }
 
-  /* ── Buttons ──────────────────────────────── */
-  .pet-buttons {
-    position: fixed; z-index: 20;
-    bottom: 5px; right: 5px;
-    display: flex; gap: 4px;
-    opacity: 0; transition: opacity 0.3s;
-  }
-  body:hover .pet-buttons { opacity: 0.8; }
-
+  /* ── Buttons and menu ────────────────────── */
+  .pet-buttons { position: fixed; z-index: 20; bottom: 7px; right: 8px; display: flex; gap: 4px; opacity: .55; transition: opacity .2s; }
+  body:hover .pet-buttons, .pet-buttons:focus-within { opacity: 1; }
   .pet-btn {
-    -webkit-app-region: no-drag;
-    width: 20px; height: 20px;
-    border-radius: 50%;
-    border: 1px solid rgba(0, 212, 255, 0.2);
-    background: rgba(0, 16, 32, 0.45);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    color: var(--cyan);
-    cursor: pointer;
-    display: flex; align-items: center; justify-content: center;
-    transition: all 0.3s;
-    line-height: 1; padding: 0;
+    width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+    border: 1px solid transparent; border-radius: 8px; background: none; -webkit-app-region: no-drag;
   }
-  .pet-btn svg {
-    width: 10px; height: 10px;
-    pointer-events: none;
-  }
-  .pet-btn:hover {
-    border-color: var(--cyan);
-    box-shadow: 0 0 10px var(--cyan-dim);
-    background: rgba(0, 36, 72, 0.6);
-  }
-  .pet-btn.btn-exit:hover {
-    border-color: var(--danger);
-    box-shadow: 0 0 10px rgba(224, 96, 96, 0.3);
-    background: rgba(50, 8, 8, 0.6);
-  }
-  .pet-btn.btn-exit:hover svg { color: var(--danger); }
-
-  /* ── Context Menu ─────────────────────────── */
+  .pet-btn svg { width: 15px; height: 15px; pointer-events: none; }
+  .pet-btn:hover { background: var(--raise); border-color: var(--line-strong); }
+  .pet-btn.btn-exit:hover { color: var(--rose); border-color: var(--rose); }
   .pet-context-menu {
-    position: fixed; z-index: 50;
-    background: rgba(0, 14, 28, 0.94);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--cyan-dim);
-    border-radius: 6px; padding: 4px 0;
-    min-width: 120px; display: none;
-    font-size: 11px;
-    box-shadow: 0 4px 24px rgba(0,0,0,0.5);
+    position: fixed; z-index: 50; display: none; min-width: 140px; padding: 4px; font-size: 13px;
+    background: var(--raise); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 6px 20px rgba(2, 5, 16, .6);
   }
-  .pet-context-menu .menu-item {
-    padding: 6px 14px; cursor: pointer;
-    color: var(--cyan);
-    -webkit-app-region: no-drag;
-    transition: background 0.2s;
-  }
-  .pet-context-menu .menu-item:hover { background: rgba(0, 40, 80, 0.7); }
+  .pet-context-menu .menu-item { padding: 6px 10px; border-radius: 7px; cursor: pointer; -webkit-app-region: no-drag; }
+  .pet-context-menu .menu-item:hover { background: var(--line); }
 
-  /* ── Notifications ────────────────────────── */
+  /* ── Notices ─────────────────────────────── */
   .pet-notif-stack {
-    position: fixed; top: 22px;
-    left: 50%; transform: translateX(-50%);
-    z-index: 25; display: flex;
-    flex-direction: column; gap: 3px;
-    pointer-events: none;
+    position: fixed; z-index: 25; top: 36px; left: 10px; right: 10px;
+    display: flex; flex-direction: column; gap: 4px; pointer-events: none;
   }
   .pet-notif-item {
-    font-size: 9px; color: var(--cyan);
-    background: rgba(0, 14, 28, 0.88);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    padding: 3px 8px; border-radius: 6px;
-    border: 1px solid var(--cyan-dim);
-    animation: notifIn 0.3s ease-out;
-    text-align: center; max-width: 175px;
-    white-space: nowrap; overflow: hidden;
-    text-overflow: ellipsis;
+    padding: 5px 10px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    background: var(--raise); border: 1px solid var(--line-strong); border-radius: 9px;
   }
   /* Two reminders fit into the small window. More can be reached by scrolling. */
-  .pet-notif-stack:has(.interactive) { max-height: calc(100vh - 30px); overflow-y: auto; scrollbar-width: none; }
-  .pet-notif-item.interactive {
-    flex-shrink: 0; width: 224px; max-width: none; white-space: normal; pointer-events: auto;
-    font-size: 11px; line-height: 1.4; padding: 6px 9px;
-  }
-  .pet-notif-item.interactive button { padding: 1px 8px; }
-  .pet-notif-item.removing { opacity: 0; transform: translateY(-8px); transition: opacity 0.25s, transform 0.25s; }
+  .pet-notif-stack:has(.interactive) { max-height: calc(100vh - 76px); overflow-y: auto; scrollbar-width: none; }
+  .pet-notif-item.interactive { flex-shrink: 0; white-space: normal; text-align: left; pointer-events: auto; -webkit-app-region: no-drag; }
+  .pet-notif-item.interactive button { padding: 2px 10px; }
+  .pet-notif-item.removing { opacity: 0; transition: opacity .25s; }
   .pet-notif-badge {
-    position: fixed; top: 4px; right: 24px;
-    z-index: 25;
-    width: 14px; height: 14px;
-    border-radius: 50%;
-    background: var(--danger);
-    color: #fff; font-size: 8px;
-    display: none; align-items: center;
-    justify-content: center;
-    pointer-events: none; font-weight: bold;
+    position: fixed; z-index: 25; top: 11px; left: 62px; min-width: 18px; height: 18px; padding: 0 5px;
+    display: none; align-items: center; justify-content: center; border-radius: 9px;
+    background: var(--amber); color: #2a1a02; font-size: 12px; font-weight: 600; pointer-events: none;
   }
   .pet-notif-badge.show { display: flex; }
-  @keyframes notifIn { from { opacity:0; transform: translateY(-6px); } to { opacity:1; transform: translateY(0); } }
 
-  /* ── Text Input ───────────────────────────── */
-  .pet-input-bar {
-    position: fixed; bottom: 38px;
-    left: 50%; transform: translateX(-50%);
-    z-index: 22; pointer-events: auto;
-    display: none;
-  }
+  /* ── Text input and approval ─────────────── */
+  .pet-input-bar { position: fixed; z-index: 22; left: 10px; right: 10px; bottom: 42px; display: none; }
   .pet-input-bar.visible { display: flex; }
   .pet-input-bar input {
-    background: rgba(0, 14, 28, 0.9);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    border: 1px solid var(--cyan-dim);
-    border-radius: 10px; padding: 5px 10px;
-    color: var(--cyan); font-size: 10px;
-    width: 155px; outline: none;
-    font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
-    -webkit-app-region: no-drag;
+    width: 100%; height: 36px; padding: 0 12px; font-size: 13px; outline: 0; -webkit-app-region: no-drag;
+    background: var(--deck); border: 1px solid var(--ice); border-radius: 10px;
   }
-  .pet-input-bar input:focus { border-color: var(--cyan); box-shadow: 0 0 7px var(--cyan-dim); }
+  .pet-approval {
+    position: fixed; z-index: 60; inset: 0; display: flex; flex-direction: column; padding: 14px 16px;
+    background: var(--deck); opacity: 0; visibility: hidden; transition: opacity .15s ease, visibility .15s; -webkit-app-region: no-drag;
+  }
+  .pet-approval.visible { opacity: 1; visibility: visible; }
+  .pet-approval strong { font-size: 14px; font-weight: 600; color: var(--amber); }
+  .pet-approval p { flex: 1; min-height: 0; margin: 6px 0 10px; overflow-y: auto; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+  .pet-approval-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .pet-approval-actions button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px; background: none; font-size: 13px; }
+  .pet-approval-actions button:hover { border-color: var(--ice); }
+  .pet-approval-actions .approve { background: var(--ice); border-color: var(--ice); color: var(--on-ice); font-weight: 600; }
 
-  /* ── MK IV compact interface ─────────────── */
-  :root { --cyan:#71ecff; --cyan-hot:#c2f9ff; --violet:#9182ff; --bg:#02070e; --success:#55ffc1; }
-  body {
-    background:
-      radial-gradient(circle at 50% 48%, rgba(8,79,108,.28), transparent 38%),
-      linear-gradient(145deg,#020913,#01040a);
-  }
-  body::before {
-    content:''; position:fixed; inset:0; z-index:2; pointer-events:none;
-    background:
-      linear-gradient(rgba(70,220,255,.025) 1px,transparent 1px),
-      linear-gradient(90deg,rgba(70,220,255,.025) 1px,transparent 1px);
-    background-size:28px 28px;
-    mask-image:radial-gradient(circle at center,#000 15%,transparent 82%);
-  }
-  .pet-frame { position:fixed; inset:7px; z-index:8; pointer-events:none; border:1px solid rgba(91,228,255,.21); clip-path:polygon(0 12px,12px 0,calc(100% - 12px) 0,100% 12px,100% calc(100% - 12px),calc(100% - 12px) 100%,12px 100%,0 calc(100% - 12px)); box-shadow:inset 0 0 30px rgba(0,212,255,.025); }
-  .pet-frame::before,.pet-frame::after { content:''; position:absolute; height:1px; width:42px; top:-1px; background:linear-gradient(90deg,var(--cyan),transparent); box-shadow:0 0 8px rgba(0,212,255,.25); }
-  .pet-frame::before{left:16px}.pet-frame::after{right:16px;transform:rotate(180deg)}
-  .pet-brand { position:fixed; z-index:11; top:16px; left:18px; display:flex; flex-direction:column; pointer-events:none; }
-  .pet-brand strong { color:var(--cyan-hot); font:500 10px/1.1 'Segoe UI',sans-serif; letter-spacing:3px; text-shadow:0 0 10px rgba(0,212,255,.25); }
-  .pet-brand small { margin-top:3px; color:var(--cyan); font:6px/1 Consolas,monospace; letter-spacing:1.4px; opacity:.34; }
-  .pet-state-readout { position:fixed; z-index:11; bottom:17px; left:18px; display:flex; align-items:center; gap:7px; pointer-events:none; }
-  .pet-state-readout i { width:3px;height:3px;border-radius:50%;background:var(--success);box-shadow:0 0 7px var(--success); }
-  .pet-state-readout span { font:7px/1 Consolas,monospace; letter-spacing:1.5px; opacity:.76; color:var(--cyan-hot); }
-  .pet-reticle { position:fixed; z-index:4; left:50%;top:50%;width:118px;height:118px;transform:translate(-50%,-50%);border:1px solid rgba(87,226,255,.08);border-radius:50%;pointer-events:none; }
-  .pet-reticle::before,.pet-reticle::after{content:'';position:absolute;border-radius:50%;inset:11px;border:1px dashed rgba(100,230,255,.1);animation:petOrbit 18s linear infinite}.pet-reticle::after{inset:28px;border-color:rgba(145,130,255,.12);animation-direction:reverse;animation-duration:12s}
-  .pet-reticle i { position:absolute;left:50%;top:-8px;width:1px;height:16px;background:linear-gradient(var(--cyan),transparent);opacity:.3; }.pet-reticle i:nth-child(2){top:auto;bottom:-8px;transform:rotate(180deg)}
-  @keyframes petOrbit{to{transform:rotate(360deg)}}
-  .pet-hud-time { top:16px;left:auto;right:26px;font:8px/1 Consolas,monospace;letter-spacing:1.5px;opacity:.68; }
-  .status-dot { top:18px;right:17px;width:4px;height:4px; }
-  .pet-buttons { bottom:11px;right:13px;gap:5px;opacity:.32; }
-  body:hover .pet-buttons{opacity:1}
-  .pet-btn { width:24px;height:24px;border-radius:2px;background:rgba(4,20,33,.82);clip-path:polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px); }
-  .pet-text-overlay { bottom:41px; max-width:225px; padding:6px 9px; color:rgba(199,248,255,.9); background:rgba(3,16,27,.72); border-left:1px solid rgba(102,235,255,.45); font-size:9px; text-align:left; text-shadow:none; clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px); }
-  .pet-input-bar{bottom:44px}.pet-input-bar input{width:225px;border-radius:2px;padding:7px 10px;background:rgba(3,17,29,.96);clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px)}
-  .pet-notif-stack{top:43px}.pet-notif-item{max-width:220px;border-radius:2px;background:rgba(3,17,29,.94)}
-  .pet-context-menu{border-radius:2px;background:rgba(3,15,27,.96);clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px)}
-  body[data-state="listening"] .pet-reticle{border-color:rgba(231,92,110,.2)}
-  body[data-state="thinking"] .pet-reticle::after{border-color:rgba(145,130,255,.38);animation-duration:2s}
-  body[data-state="speaking"] .pet-reticle{border-color:rgba(113,236,255,.2)}
-  @media (prefers-reduced-motion:reduce){.pet-reticle::before,.pet-reticle::after{animation:none}}
-  body.animations-off *, body.animations-off *::before, body.animations-off *::after { animation:none !important; transition:none !important; }
-  .pet-approval { position:fixed; z-index:60; inset:8px; display:flex; flex-direction:column; justify-content:center; padding:18px; background:rgba(2,10,18,.97); border:1px solid rgba(255,190,76,.42); color:var(--cyan); opacity:0; pointer-events:none; transition:opacity .16s ease; clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px); }
-  .pet-approval.visible { opacity:1; pointer-events:auto; }
-  .pet-approval small { color:#ffc56a; font:7px Consolas,monospace; letter-spacing:1.5px; }
-  .pet-approval strong { margin:8px 0 5px; color:var(--cyan-hot); font:500 12px 'Segoe UI','Microsoft YaHei',sans-serif; }
-  .pet-approval p { margin:0; min-height:32px; font:9px/1.5 'Segoe UI','Microsoft YaHei',sans-serif; opacity:.72; word-break:break-word; }
-  .pet-approval-actions { display:flex; gap:7px; justify-content:flex-end; margin-top:11px; }
-  .pet-approval-actions button { padding:5px 9px; color:var(--cyan); border:1px solid rgba(91,226,255,.24); background:rgba(10,45,62,.48); font:7px Consolas,monospace; cursor:pointer; }
-  .pet-approval-actions .approve { color:#041018; background:var(--cyan); border-color:var(--cyan); }
+  body.animations-off *, body.animations-off *::before, body.animations-off *::after { animation: none !important; transition: none !important; }
 </style>
 <link rel="stylesheet" href="/static/reminders.css">
 </head>
 <body>
 
-<canvas id="petCore"></canvas>
+<div class="pet-core">
+  <img src="/static/orb.svg" alt="" draggable="false">
+  <canvas id="petCore"></canvas>
+</div>
 <div class="wake-flash" id="wakeFlash"></div>
-<div class="pet-frame"></div>
-<div class="pet-brand"><strong>J.A.R.V.I.S.</strong><small>NEURAL COMPANION // MK IV</small></div>
-<div class="pet-reticle" aria-hidden="true"><i></i><i></i></div>
-<div class="pet-state-readout"><i></i><span id="petStateLabel">STANDBY</span></div>
-
+<div class="pet-brand">Jarvis</div>
 <div class="pet-hud-time" id="petTime">00:00</div>
-<div class="status-dot" id="petStatusDot" title="就绪"></div>
+<div class="pet-state-readout"><i class="status-dot" id="petStatusDot" title="就绪"></i><span id="petStateLabel">待命</span></div>
 
 <div class="pet-text-overlay" id="petTextOverlay"></div>
 <div class="pet-notif-stack" id="petNotifStack"></div>
 <div class="pet-notif-badge" id="petNotifBadge">0</div>
 
 <div class="pet-buttons" id="petButtons">
-  <button class="pet-btn" id="btnExpand" title="展开完整界面" onclick="expandToImmersive()">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-      <line x1="5" y1="12" x2="19" y2="12"/>
-      <line x1="12" y1="5" x2="12" y2="19"/>
-    </svg>
+  <button class="pet-btn" id="btnExpand" title="展开完整界面" aria-label="展开完整界面" onclick="expandToImmersive()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg>
   </button>
-  <button class="pet-btn btn-exit" id="btnExit" title="退出" onclick="exitApp()">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-      <line x1="6" y1="6" x2="18" y2="18"/>
-      <line x1="18" y1="6" x2="6" y2="18"/>
-    </svg>
+  <button class="pet-btn btn-exit" id="btnExit" title="退出" aria-label="退出 Jarvis" onclick="exitApp()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
   </button>
 </div>
 
 <div class="pet-input-bar" id="petInputBar">
-  <input type="text" id="petTextInput" placeholder="输入后按 Enter...">
+  <input type="text" id="petTextInput" aria-label="消息" placeholder="输入后按 Enter 发送">
 </div>
 
 <div class="pet-context-menu" id="ctxMenu">
@@ -298,8 +146,8 @@
   <div class="menu-item" onclick="exitApp()">退出 Jarvis</div>
 </div>
 
-<div class="pet-approval" id="petApproval">
-  <small>SENSITIVE TOOL</small><strong id="petApprovalTitle">需要确认</strong><p id="petApprovalDetail"></p>
+<div class="pet-approval" id="petApproval" role="alertdialog" aria-labelledby="petApprovalTitle" aria-describedby="petApprovalDetail">
+  <strong id="petApprovalTitle">需要确认</strong><p id="petApprovalDetail"></p>
   <div class="pet-approval-actions"><button onclick="decideToolApproval(false)">拒绝</button><button class="approve" onclick="decideToolApproval(true)">允许一次</button></div>
 </div>
 
@@ -401,7 +249,7 @@ function drawPetMotes(dt) {
 function drawCore(dt) {
   const speeds = { idle: 0.3, waking: 1.5, listening: 0.8, thinking: 2.0, speaking: 0.6 };
   const alphas = { idle: 0.5, waking: 1.0, listening: 0.8, thinking: 1.0, speaking: 0.7 };
-  const radii = { idle: 28, waking: 35, listening: 32, thinking: 30, speaking: 30 };
+  const radii = { idle: 42, waking: 50, listening: 47, thinking: 44, speaking: 44 };
   const baseHues = { idle: 195, waking: 190, listening: 185, thinking: 210, speaking: 192 };
 
   petAngle += (speeds[currentState] || speeds.idle) * 0.01 * dt;
@@ -531,11 +379,11 @@ function setState(newState) {
 
   switch (newState) {
     case STATE.IDLE:
-      stateLabel.textContent = 'STANDBY';
+      stateLabel.textContent = '待命';
       dot.title = '就绪 - 说 "Jarvis" 唤醒我';
       break;
     case STATE.WAKING:
-      stateLabel.textContent = 'INITIALIZING';
+      stateLabel.textContent = '在，请说';
       dot.classList.add('waking');
       if (renderer.animated) {
         flash.classList.add('active');
@@ -544,17 +392,17 @@ function setState(newState) {
       dot.title = '正在唤醒...';
       break;
     case STATE.LISTENING:
-      stateLabel.textContent = 'LISTENING';
+      stateLabel.textContent = '正在听';
       dot.classList.add('listening');
       dot.title = '正在聆听...';
       break;
     case STATE.THINKING:
-      stateLabel.textContent = 'PROCESSING';
+      stateLabel.textContent = '正在思考';
       dot.classList.add('thinking');
       dot.title = '思考中...';
       break;
     case STATE.SPEAKING:
-      stateLabel.textContent = 'RESPONDING';
+      stateLabel.textContent = '正在回答';
       dot.classList.add('speaking');
       dot.title = '回复中...';
       break;
@@ -565,33 +413,11 @@ function updatePetStatus(status, round) {
   const stateLabel = document.getElementById('petStateLabel');
   if (!stateLabel) return;
   if (round) {
-    stateLabel.textContent = 'AGENT LOOP ' + round.round + '/' + round.max;
-    showPetText('正在多步执行 (' + round.round + '/' + round.max + ')');
+    stateLabel.textContent = '第 ' + round.round + ' 步，最多 ' + round.max + ' 步';
     return;
   }
-  switch (status) {
-    case 'planning':
-      stateLabel.textContent = '本地任务执行中';
-      break;
-    case 'aggregating':
-      stateLabel.textContent = '正在汇总结果';
-      break;
-    case 'thinking':
-      stateLabel.textContent = 'PROCESSING';
-      break;
-    case 'generating':
-      stateLabel.textContent = 'COMPOSING';
-      break;
-    default:
-      if (status && status.startsWith('tool:')) {
-        const name = status.slice(5);
-        stateLabel.textContent = 'EXEC: ' + name.toUpperCase();
-        showPetText(window.jarvisChat.toolStatus(status));
-      } else if (status) {
-        stateLabel.textContent = status.toUpperCase();
-      }
-      break;
-  }
+  stateLabel.textContent = window.jarvisChat.statusText(status);
+  if (status?.startsWith('tool:')) showPetText(window.jarvisChat.toolStatus(status));
 }
 
 // ── Chime ───────────────────────────────────
@@ -646,9 +472,13 @@ async function checkServerHealth() {
     serverOnline = false;
   }
   const dot = document.getElementById('petStatusDot');
+  document.body.classList.toggle('offline', !serverOnline);
+  if (currentState === STATE.IDLE) {
+    document.getElementById('petStateLabel').textContent = serverOnline ? '待命' : '连接已中断';
+  }
   if (!serverOnline) {
     dot.classList.add('error');
-    dot.title = '服务器离线';
+    dot.title = '连接已中断';
   } else if (currentState === STATE.IDLE) {
     dot.className = 'status-dot';
     dot.title = '就绪 - 说 "Jarvis" 唤醒我';
@@ -1699,8 +1529,8 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const menu = document.getElementById('ctxMenu');
   menu.style.display = 'block';
-  menu.style.left = Math.min(e.clientX, window.innerWidth - 130) + 'px';
-  menu.style.top = Math.min(e.clientY, window.innerHeight - 60) + 'px';
+  menu.style.left = Math.min(e.clientX, window.innerWidth - 150) + 'px';
+  menu.style.top = Math.min(e.clientY, window.innerHeight - 84) + 'px';
 
   const hideMenu = () => {
     menu.style.display = 'none';

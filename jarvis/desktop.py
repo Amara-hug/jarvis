@@ -6,6 +6,7 @@ import sys
 import os
 import threading
 import time
+from pathlib import Path
 
 from jarvis import autostart
 
@@ -61,21 +62,20 @@ def _load_optional_integrations():
         HAS_PYNPUT = False
 
 
+# The server is not running yet, so this page carries the picture itself.
 STARTUP_HTML = """<!doctype html>
 <html><head><meta charset="utf-8"><style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
-body{display:grid;place-items:center;background:radial-gradient(circle at 50% 48%,#06233a 0,#020912 38%,#010308 72%);color:#7cecff;font-family:Segoe UI,Microsoft YaHei,sans-serif}
-.frame{position:absolute;inset:10px;border:1px solid rgba(54,222,255,.2);clip-path:polygon(0 12px,12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%)}
-.core{position:relative;width:72px;height:72px;border:1px solid rgba(81,231,255,.65);border-radius:50%;box-shadow:0 0 32px rgba(0,200,255,.22),inset 0 0 20px rgba(0,200,255,.12);animation:p 1.4s ease-in-out infinite}
-.core:before,.core:after{content:'';position:absolute;border-radius:50%;inset:8px;border:1px dashed rgba(82,229,255,.42);animation:r 3s linear infinite}.core:after{inset:25px;background:#8af3ff;border:0;box-shadow:0 0 18px #28d8ff;animation:p .9s ease-in-out infinite}
-.label{position:absolute;top:calc(50% + 54px);font-size:9px;letter-spacing:4px;opacity:.68}.tag{position:absolute;left:19px;top:17px;font-size:8px;letter-spacing:2px;opacity:.45}
-@keyframes r{to{transform:rotate(360deg)}}@keyframes p{50%{opacity:.55;transform:scale(.96)}}
-</style></head><body><div class="frame"></div><div class="tag">JARVIS // BOOT</div><div class="core"></div><div class="label">NEURAL CORE ONLINE</div></body></html>"""
+html,body{margin:0;height:100%;overflow:hidden}
+body{display:grid;place-content:center;justify-items:center;gap:16px;background:#080c1c;color:#a5b1cf;font:14px/1.5 Segoe UI,Microsoft YaHei UI,Microsoft YaHei,sans-serif}
+svg{width:84px;height:84px;animation:wake 1.6s ease-in-out infinite}
+@keyframes wake{50%{opacity:.55}}@media(prefers-reduced-motion:reduce){svg{animation:none}}
+</style></head><body>ORB<div>Jarvis 正在启动</div></body></html>""".replace(
+    "ORB", (Path(__file__).parent / "web" / "orb.svg").read_text(encoding="utf-8"))
 
 FAILED_HTML = """<!doctype html>
 <html><head><meta charset="utf-8"><style>
-html,body{margin:0;height:100%}body{display:grid;place-content:center;justify-items:center;gap:12px;padding:0 20px;box-sizing:border-box;background:#020912;color:#cfefff;font:13px/1.6 Microsoft YaHei,Segoe UI,sans-serif;text-align:center}
-button{padding:6px 18px;border:1px solid #2ea8c8;border-radius:4px;background:none;color:#7cecff;font:inherit;cursor:pointer}
+html,body{margin:0;height:100%}body{display:grid;place-content:center;justify-items:center;gap:12px;padding:0 20px;box-sizing:border-box;background:#080c1c;color:#e9eefb;font:14px/1.6 Segoe UI,Microsoft YaHei UI,Microsoft YaHei,sans-serif;text-align:center}
+button{padding:6px 18px;border:1px solid #42557f;border-radius:10px;background:none;color:#e9eefb;font:inherit;cursor:pointer}
 </style></head><body><div>Jarvis 没有启动成功。<br>原因记录在项目的 jarvis.log 中。</div>
 <button onclick="window.pywebview.api.exit_app()">退出</button></body></html>"""
 
@@ -238,7 +238,7 @@ class JarvisDesktopApp:
 
         # Create pet window (default visible)
         self._pet_window = webview.create_window(
-            "J.A.R.V.I.S. Pet",
+            "Jarvis 桌宠",
             html=STARTUP_HTML,
             js_api=js_api,
             width=pet_w, height=pet_h,
@@ -246,20 +246,20 @@ class JarvisDesktopApp:
             frameless=True,
             on_top=True,
             easy_drag=False,
-            background_color="#050510",
+            background_color="#080c1c",
         )
         self._pet_window.events.closing += self._on_window_closing
 
         # Create immersive window (hidden initially)
         self._immersive_window = webview.create_window(
-            "J.A.R.V.I.S.",
+            "Jarvis",
             html=STARTUP_HTML,
             js_api=js_api,
             fullscreen=True,
             frameless=True,
             on_top=False,
             easy_drag=False,
-            background_color="#050510",
+            background_color="#080c1c",
         )
         self._immersive_window.events.closing += self._on_window_closing
 
@@ -349,18 +349,15 @@ class JarvisDesktopApp:
         if not HAS_TRAY:
             return
 
-        # Generate a glowing cyan circle icon
+        # The glass core, simplified for a very small size
         img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
-        # Outer glow
-        draw.ellipse([2, 2, 30, 30], outline=(0, 180, 220, 180), width=2)
-        # Inner filled circle
-        draw.ellipse([7, 7, 25, 25], fill=(0, 200, 240, 220))
-        # Bright center
-        draw.ellipse([11, 11, 21, 21], fill=(100, 230, 255, 255))
+        draw.ellipse([1, 1, 30, 30], fill=(23, 72, 138, 255), outline=(165, 220, 255, 255), width=2)
+        draw.ellipse([9, 9, 22, 22], fill=(76, 166, 240, 255))
+        draw.ellipse([12, 12, 19, 19], fill=(240, 250, 255, 255))
 
         menu = pystray.Menu(
-            pystray.MenuItem("显示 J.A.R.V.I.S.", lambda: self._show(), default=True),
+            pystray.MenuItem("显示 Jarvis", lambda: self._show(), default=True),
             pystray.MenuItem("隐藏", lambda: self._hide()),
             pystray.MenuItem("切换至沉浸模式", lambda: self._show("immersive")),
             pystray.MenuItem("切换至桌面宠物", lambda: self._show("pet")),
@@ -373,7 +370,7 @@ class JarvisDesktopApp:
             icon.visible = True
             self._tray_icon = icon
 
-        pystray.Icon("jarvis", img, "J.A.R.V.I.S.", menu).run(setup=ready)
+        pystray.Icon("jarvis", img, "Jarvis", menu).run(setup=ready)
 
     # ── Global Hotkey ──────────────────────────────────
 

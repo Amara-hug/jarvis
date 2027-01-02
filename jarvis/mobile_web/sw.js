@@ -1,5 +1,5 @@
 // Offline shell only. Never cache API responses or queue requests.
-const CACHE = 'jarvis-mobile-1.7.0';
+const CACHE = 'jarvis-mobile-1.10.0';
 const files = ['/', '/mobile.css', '/mobile.js', '/chat-client.js', '/manifest.webmanifest',
   '/icon-192.png', '/icon-512.png'];
 self.addEventListener('install', event => {
