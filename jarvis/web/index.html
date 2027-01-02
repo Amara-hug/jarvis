@@ -428,6 +428,7 @@
 </style>
 <link rel="stylesheet" href="/static/proactive.css">
 <link rel="stylesheet" href="/static/reminders.css">
+<link rel="stylesheet" href="/static/usage.css">
 <link rel="stylesheet" href="/static/vision.css">
 </head>
 <body>
@@ -448,7 +449,10 @@
     <button class="btn" onclick="stopListening(); jarvisReminders.open({systemNotices: true})">提醒</button>
     <button class="btn" id="openPlan" onclick="openPlan()">任务编排</button>
     <button class="btn" onclick="stopListening(); jarvisVision.open()">视觉助手</button>
-    <button class="btn" onclick="jarvisProactive.open()">主动管家</button>
+    <div class="agenda-actions">
+      <button class="btn" onclick="jarvisProactive.open()">主动管家</button>
+      <button class="btn" onclick="jarvisUsage.open()" title="查看 DeepSeek 的费用和余额">用量和余额</button>
+    </div>
     <button class="btn danger" onclick="clearMemory()">清除对话上下文</button>
     <button class="btn" onclick="refreshProfile()">刷新用户画像</button>
     <label class="continuous-voice">
@@ -517,6 +521,7 @@
 <script src="/static/vision.js"></script>
 <script src="/static/proactive.js"></script>
 <script src="/static/reminders.js"></script>
+<script src="/static/usage.js"></script>
 <script>
 const WEB_CONVERSATION = 'default';
 const messagesEl = document.getElementById('messages');

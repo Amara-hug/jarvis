@@ -8,6 +8,7 @@ from rich.console import Console
 from jarvis import main as cli
 from jarvis import tools
 from jarvis.config import config
+from jarvis.memory import long_term
 
 
 class CliTests(unittest.TestCase):
@@ -115,8 +116,10 @@ class CliTests(unittest.TestCase):
     def test_local_commands_do_not_need_a_key_or_a_model(self):
         self.replace(config, "DEEPSEEK_API_KEY", "")
         self.db.list_reminders.return_value = []
-        text = self.run_cli("/reminders", "你好", "/nope [x]", "/help", "/exit", "不会执行")
-        for expected in ("没有待提醒", "请配置 DEEPSEEK_API_KEY", "未知命令: /nope", "再见"):
+        self.db.usage_since.return_value, self.db.first_usage_day.return_value = [], None
+        self.replace(long_term, "long_term", self.db)
+        text = self.run_cli("/reminders", "/usage", "你好", "/nope [x]", "/help", "/exit", "不会执行")
+        for expected in ("没有待提醒", "今天 0.00 元，0 次请求", "请配置 DEEPSEEK_API_KEY", "未知命令: /nope", "再见"):
             self.assertIn(expected, text)
         self.llm.chat_with_tools.assert_not_called()
 

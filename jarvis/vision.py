@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from jarvis.config import config
+from jarvis.usage import record
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 24_000_000
@@ -205,7 +206,9 @@ def ask(question: str, *, text: str = "", image: str = "") -> str:
             follow_redirects=False, timeout=40,
         )
         response.raise_for_status()
-        answer = response.json()["choices"][0]["message"]["content"]
+        data = response.json()
+        answer = data["choices"][0]["message"]["content"]
+        record("vision", model, data.get("usage"), official)
         if isinstance(answer, str) and answer.strip():
             return answer.strip()
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):

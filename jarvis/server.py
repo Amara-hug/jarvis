@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool
 
-from jarvis import __version__, backup, proactive, vision
+from jarvis import __version__, backup, proactive, usage, vision
 from jarvis.config import RuntimeConfig, config
 from jarvis.local_only import LocalOnly
 from jarvis.memory.long_term import long_term
@@ -472,6 +472,11 @@ async def system_status():
 
     return {**await asyncio.to_thread(usage), "voice": await asyncio.to_thread(voice_engine),
             "model": config.CORE_MODEL if config.DEEPSEEK_API_KEY else ""}
+
+
+@app.get("/api/usage")
+async def model_usage():
+    return await asyncio.to_thread(usage.summary)
 
 
 @app.get("/api/diagnostics")

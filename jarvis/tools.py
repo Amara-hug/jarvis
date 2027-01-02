@@ -30,8 +30,8 @@ SIDE_EFFECT_TOOLS = {"open_app", "search_web", "write_clipboard",
                      "set_timer", "set_reminder", "cancel_reminder"}
 # Their results may contain text written by strangers, including fake instructions.
 UNTRUSTED_TOOLS = {"web_lookup", "read_clipboard"}
-# Safe to run without asking even after such a result: no effect, nothing leaves the computer.
-HARMLESS_TOOLS = {"get_system_info"}
+# Safe to run without asking even after such a result: no effect, and no arguments to carry text away.
+HARMLESS_TOOLS = {"get_system_info", "get_usage"}
 CANCELLABLE_TOOLS = {"web_lookup"}
 APPROVAL_TIMEOUT = 90
 MAX_CLIPBOARD_TEXT = 5000
@@ -40,6 +40,7 @@ TOOL_LABELS = {
     "search_web": "在浏览器中搜索",
     "web_lookup": "联网查询",
     "get_system_info": "读取电脑状态",
+    "get_usage": "查询用量和余额",
     "take_screenshot": "识别屏幕文字",
     "read_clipboard": "读取剪贴板",
     "write_clipboard": "写入剪贴板",
@@ -218,6 +219,11 @@ def _get_system_info_handler() -> dict:
     return {"success": True, "message": system_info()}
 
 
+def _get_usage_handler() -> dict:
+    from jarvis.usage import report
+    return {"success": True, "message": report()}
+
+
 def _take_screenshot_handler(region: str = "full") -> dict:
     """Only return local OCR. Never put screenshot pixels into a tool result."""
     if region != "full":
@@ -373,6 +379,13 @@ register(
         "required": [],
     },
     handler=_get_system_info_handler,
+)
+
+register(
+    name="get_usage",
+    description="查询你（Jarvis）使用 DeepSeek 花了多少钱，以及账户还剩多少余额。与用户自己的消费无关。",
+    parameters={"type": "object", "properties": {}, "required": []},
+    handler=_get_usage_handler,
 )
 
 register(

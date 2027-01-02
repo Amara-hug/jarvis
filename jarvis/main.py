@@ -75,6 +75,7 @@ def print_help():
   [cyan]/summary[/cyan]   查看今日提醒总结，也可输入 /summary 昨天
   [cyan]/habits[/cyan]    查看习惯建议和已确认的提醒
   [cyan]/plan[/cyan]      编排本地任务，例如 /plan 昨日总结，明天的简报
+  [cyan]/usage[/cyan]     查看 DeepSeek 的用量和余额
   [cyan]/agenda[/cyan]    查看今天的本机提醒，可指定明天、本周或日期
   [cyan]/brief[/cyan]     整理日程和本地资料，例如 /brief 明天 项目评审
   [cyan]/kb[/cyan]        查看知识库，/kb 关键词 在本地查原文
@@ -259,7 +260,7 @@ def run_cli(stream: bool = True, debug: bool = False):
 
         # ── 对话处理 ──────────────────────────────────
         if not config.DEEPSEEK_API_KEY:
-            console.print("请配置 DEEPSEEK_API_KEY 后再聊天。仍可用 /kb、/agenda、/brief 和 /plan。")
+            console.print("请配置 DEEPSEEK_API_KEY 后再聊天。仍可用 /kb、/agenda、/brief、/plan 和 /usage。")
             continue
         if debug or show_emotion:
             console.print(f"[dim]🎭 上一轮的情绪: {session.emotion} {_MOODS.get(session.emotion, '')}[/dim]")

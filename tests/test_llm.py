@@ -67,7 +67,7 @@ class LLMStreamingTests(unittest.TestCase):
         usage = SimpleNamespace(prompt_tokens=900, prompt_cache_hit_tokens=768, completion_tokens=5)
         llm, _ = self.client_with(FakeStream(chunk("秘密回答"), SimpleNamespace(choices=[], usage=usage)),
                                   FakeStream(chunk("没有用量")))
-        with self.assertLogs("jarvis.llm", "INFO") as logs:
+        with patch("jarvis.memory.long_term.long_term"), self.assertLogs("jarvis", "INFO") as logs:
             for _ in range(2):
                 list(llm.chat_with_tools("system", [{"role": "user", "content": "秘密问题"}], []))
         self.assertEqual(len(logs.output), 1)

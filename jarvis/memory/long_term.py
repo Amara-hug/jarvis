@@ -205,6 +205,18 @@ class LongTermMemory:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS model_usage (
+                day TEXT NOT NULL,
+                purpose TEXT NOT NULL,
+                model TEXT NOT NULL,
+                peak INTEGER NOT NULL,
+                requests INTEGER NOT NULL,
+                repeated INTEGER NOT NULL,
+                fresh INTEGER NOT NULL,
+                output INTEGER NOT NULL,
+                PRIMARY KEY(day, purpose, model, peak)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_profile_category_key
                 ON profile(category, key);
             CREATE INDEX IF NOT EXISTS idx_profile_last_accessed
@@ -673,6 +685,28 @@ class LongTermMemory:
             (cache_key, tool_name, json.dumps(result, ensure_ascii=False), now),
         )
         self._commit()
+
+    # ── Model usage, see jarvis/usage.py ──────────────────────
+
+    def add_usage(self, day: str, purpose: str, model: str, peak: bool,
+                  repeated: int, fresh: int, output: int):
+        conn = self._get_conn()
+        with conn:
+            conn.execute(
+                """INSERT INTO model_usage (day, purpose, model, peak, requests, repeated, fresh, output)
+                   VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+                   ON CONFLICT(day, purpose, model, peak) DO UPDATE SET
+                       requests = requests + 1, repeated = repeated + excluded.repeated,
+                       fresh = fresh + excluded.fresh, output = output + excluded.output""",
+                (day, purpose, model, peak, repeated, fresh, output),
+            )
+
+    def usage_since(self, day: str) -> list[dict]:
+        rows = self._execute("SELECT * FROM model_usage WHERE day >= ?", (day,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def first_usage_day(self) -> str | None:
+        return self._execute("SELECT min(day) FROM model_usage").fetchone()[0]
 
     # ── Habit Patterns ────────────────────────────────────────
 

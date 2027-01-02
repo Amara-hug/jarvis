@@ -830,6 +830,21 @@ function reminderServer(ctx, answers = {}) {
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+// Stands in for the dialog that a panel builds from its markup.
+function fakeDialog(ctx) {
+  const nodes = new Map();
+  const dialog = Object.assign(element(), {
+    showModal() { this.shown = true; }, close() { this.shown = false; },
+    querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, element());
+      return nodes.get(selector);
+    },
+  });
+  const create = ctx.document.createElement;
+  ctx.document.createElement = tag => tag === 'dialog' ? dialog : create(tag);
+  return dialog;
+}
+
 test('hidden windows leave reminders to the desktop app, a background tab offers to help', async () => {
   for (const name of ['pet', 'immersive', 'index']) {
     const { ctx } = page(name);
@@ -907,16 +922,7 @@ test('reminder panel adds an item and asks twice before cancelling one', async (
     'GET /api/reminders': { reminders: [saved], recent: [{ message: '<b>吃药</b>', when: '今天 08:00' }] },
     'POST /api/reminders': { when: '2月14日 周日 09:00', note: '。春节放假期间不提醒' },
   });
-  const nodes = new Map();
-  const dialog = Object.assign(element(), {
-    showModal() { this.shown = true; }, close() { this.shown = false; },
-    querySelector(selector) {
-      if (!nodes.has(selector)) nodes.set(selector, element());
-      return nodes.get(selector);
-    },
-  });
-  const create = ctx.document.createElement;
-  ctx.document.createElement = tag => tag === 'dialog' ? dialog : create(tag);
+  const dialog = fakeDialog(ctx);
   const find = selector => dialog.querySelector(selector);
 
   ctx.jarvisReminders.open();
@@ -943,6 +949,38 @@ test('reminder panel adds an item and asks twice before cancelling one', async (
   cancel.onclick();
   await settle();
   assert.deepEqual(calls.at(-2), ['DELETE', '/api/reminders/a%2Fb', null]);
+});
+
+test('usage panel asks only when it is opened and shows a failure instead of old numbers', async () => {
+  const { ctx } = page('immersive');
+  const item = (name, cost, requests, share) => ({ name, cost, requests, share });
+  const answers = { 'GET /api/usage': {
+    balance: '', balance_note: '<b>查不到余额</b>', today: item('今天', '0.50 元', 3, 1), month: item('本月', '2.00 元', 9, 1),
+    days: [item('今天', '0.50 元', 3, 1), item('昨天', '0.00 元', 0, 0)], parts: [], note: '费用是估算',
+  } };
+  const calls = reminderServer(ctx, answers);
+  const dialog = fakeDialog(ctx);
+  const find = selector => dialog.querySelector(selector);
+  assert.deepEqual(calls, []);
+
+  ctx.jarvisUsage.open();
+  assert.ok(dialog.shown);
+  assert.equal(find('#usageStatus').textContent, '正在查询…');
+  await settle();
+  assert.deepEqual(calls, [['GET', '/api/usage', null]]);
+  assert.deepEqual(find('#usageTotals').children.map(box => box.children.map(node => node.textContent)),
+    [['DeepSeek 余额', '—', '<b>查不到余额</b>', '账单和充值'], ['今天', '0.50 元', '3 次请求'], ['本月', '2.00 元', '9 次请求']]);
+  const [today, yesterday] = find('#usageDays').children.map(row => row.children);
+  assert.deepEqual(today.map(cell => cell.textContent), ['今天', '', '0.50 元', '3 次']);
+  assert.equal(today[1].children[0].style.width, '100%');
+  assert.deepEqual(yesterday[1].children, []);
+  assert.equal(find('#usageMonth').hidden, true);
+  assert.equal(find('#usageStatus').textContent, '');
+
+  ctx.fetch = async () => ({ ok: false, status: 500 });
+  await ctx.jarvisUsage.open();
+  assert.match(find('#usageStatus').textContent, /无法读取用量/);
+  assert.equal(find('#usageNumbers').hidden, true);
 });
 
 test('web stop button ends the reply on both sides and keeps what was already written', async () => {

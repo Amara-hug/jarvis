@@ -2,7 +2,7 @@
 
 > 版本: v2.0  
 > 最后更新: 2026-12-31  
-> 状态: v1.8 已完成，可运行
+> 状态: v1.9 已完成，可运行
 
 ---
 
@@ -561,7 +561,7 @@ class ProactivityToggle:
 
 ---
 
-## 8. 已实现功能 (2027-01-01)
+## 8. 已实现功能 (2027-01-02)
 
 ### 桌面应用
 - **双窗口架构**: pywebview 桌面宠物 (280×220 置顶无框) + 沉浸全屏模式
@@ -571,8 +571,8 @@ class ProactivityToggle:
 ### 对话系统
 - **流式 SSE 聊天**: FastAPI + asyncio.Queue + ThreadPoolExecutor
 - **对话历史**: SQLite 持久化，近期对话按 token 预算分段滑动，相关旧对话以摘录附在问题前
-- **10个工具**: open_app / search_web / web_lookup / get_system_info / take_screenshot / read_clipboard / write_clipboard / set_timer / set_reminder / cancel_reminder
-- **权限策略**: 截图、剪贴板读写必须前后端一次性确认；打开应用、搜索、提醒直接执行。同一轮读过网页或剪贴板后，除读取电脑状态外的操作都要确认
+- **11个工具**: open_app / search_web / web_lookup / get_system_info / get_usage / take_screenshot / read_clipboard / write_clipboard / set_timer / set_reminder / cancel_reminder
+- **权限策略**: 截图、剪贴板读写必须前后端一次性确认；打开应用、搜索、提醒直接执行。同一轮读过网页或剪贴板后，除读取电脑状态、查询用量外的操作都要确认
 - **截图识别**: PIL 截屏 → 本机 OCR，结果只显示给用户，不回传给带工具的模型请求
 - **剪贴板**: PowerShell 读写, 无窗口执行
 - **定时提醒**: SQLite 持久化，可重复和推迟，工作日按官方放假安排计算；可见窗口每 15 秒领取，窗口隐藏时由桌面程序发系统通知
@@ -618,13 +618,14 @@ D:\贾维斯\
 │   ├── persona.py             # 系统提示词, 情绪检测, 记忆提取
 │   ├── tts.py                 # 本地与 edge-tts 语音合成
 │   ├── desktop.py             # pywebview 双窗口管理 + 系统托盘
-│   ├── tools.py               # 10个工具 (注册表 + 处理器 + 确认规则)
+│   ├── tools.py               # 11个工具 (注册表 + 处理器 + 确认规则)
 │   ├── apps.py                # 已安装应用的查找与启动
 │   ├── reminders.py           # 提醒时间与重复规则
 │   ├── holidays.py            # 法定节假日和调休上班日
 │   ├── backup.py              # 每日备份、损坏修复与手动恢复
 │   ├── autostart.py           # 开机自动启动的开关
 │   ├── web_lookup.py          # 联网查询与来源
+│   ├── usage.py               # 用量记录、费用估算与余额查询
 │   ├── local_only.py          # 本机访问保护
 │   ├── memory/
 │   │   ├── short_term.py      # 短期记忆 (内存队列)
@@ -703,7 +704,7 @@ python -m jarvis --restore
 
 每条提醒只交付给一个地方。可见页面通过 `POST /api/reminders/check` 领取。桌面程序在 40 秒内没有可见页面领取时接手，发送系统通知。浏览器后台标签页只在没有桌面程序时补位。
 
-**工具与不可信内容**　`web_lookup` 使用 DeepSeek 服务端的检索工具单独发起一次请求，只包含整理后的问题。网页和剪贴板的文字可能冒充指令，所以读取成功后，同一轮中除 `get_system_info` 外的工具都要用户确认。模型的思考内容会随工具结果一并传回，这是 DeepSeek 对思考模式的要求。
+**工具与不可信内容**　`web_lookup` 使用 DeepSeek 服务端的检索工具单独发起一次请求，只包含整理后的问题。网页和剪贴板的文字可能冒充指令，所以读取成功后，同一轮中除 `get_system_info` 和 `get_usage` 外的工具都要用户确认。模型的思考内容会随工具结果一并传回，这是 DeepSeek 对思考模式的要求。
 
 **本机访问保护**　桌面服务没有登录。`local_only.py` 核对主机名、`Origin` 和 `Sec-Fetch-Site`，拒绝其他网站通过浏览器发来的请求，也不允许页面被嵌入。页面地址带版本号，升级后不会混用旧脚本。
 
@@ -722,6 +723,16 @@ python -m jarvis --restore
 **工作日**　`holidays.py` 只收录官方公布的日期。数据库中已有的工作日提醒会在启动时移出假期。
 
 **开机自动启动**　只有点击托盘菜单才会写入当前用户的 `Run` 注册表项，不需要管理员权限。勾选状态每次都从注册表读取，任务管理器中的禁用同样有效。
+
+### v1.9 用量和余额
+
+**记录用量**　DeepSeek 在每次完整回复的末尾返回 token 数。对话、记忆提取、联网查询和视觉问答都把它交给 `usage.record`，按日期、用途、模型和是否高峰时段累加到 `model_usage` 表。写入失败只记日志，不影响回复。其他服务的价格不同，所以只记日志，不计入费用。
+
+**估算费用**　表里保存 token 数，显示时才按 `PRICES` 换算，所以修正价格后，已有的记录也会按新价格显示。官方没有说明跨越高峰时段的请求按开始还是结束的时间计价，这里按结束时间判断。
+
+**查询余额**　只有打开面板、输入 `/usage` 或提问时，才向 `https://api.deepseek.com/user/balance` 发送一次请求。地址固定，不跟随重定向。配置了其他服务时不发送，避免把那个服务的密钥交给 DeepSeek。余额不写入日志。
+
+**不依赖模型**　余额用完后 DeepSeek 会拒绝对话，所以 `/usage` 和“余额还剩多少”这类问法由 `parse_usage` 在本机识别。单独的“用量”可能是在问药的用量，所以交给模型判断。模型可以调用 `get_usage` 工具，这个工具没有参数，不会带出其他内容。
 
 ### Phase 1 — 单 Agent 贾维斯 (核心)
 

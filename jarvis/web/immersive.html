@@ -675,6 +675,7 @@
 </style>
 <link rel="stylesheet" href="/static/proactive.css">
 <link rel="stylesheet" href="/static/reminders.css">
+<link rel="stylesheet" href="/static/usage.css">
 <link rel="stylesheet" href="/static/vision.css">
 </head>
 <body>
@@ -829,7 +830,7 @@
     <label class="settings-row"><span>本地语音播报</span><input type="checkbox" id="settingVoice"></label>
     <label class="settings-row"><span>界面动态效果</span><input type="checkbox" id="settingAnimations"></label>
     <label class="settings-row"><span>渲染质量</span><select id="settingQuality"><option value="auto">AUTO</option><option value="high">HIGH</option><option value="balanced">BALANCED</option><option value="low">LOW</option></select></label>
-    <div class="settings-actions"><button onclick="jarvisReminders.open()">提醒</button><button onclick="jarvisProactive.open()">主动管家</button></div>
+    <div class="settings-actions"><button onclick="jarvisReminders.open()">提醒</button><button onclick="jarvisProactive.open()">主动管家</button><button onclick="jarvisUsage.open()">用量和余额</button></div>
     <div class="diagnostic-list" id="diagnosticList">诊断信息加载中...</div>
     <div class="settings-actions"><button onclick="refreshDiagnostics()">RUN CHECK</button><button onclick="saveSettings()">APPLY</button></div>
   </section>
@@ -848,6 +849,7 @@
 <script src="/static/vision.js"></script>
 <script src="/static/proactive.js"></script>
 <script src="/static/reminders.js"></script>
+<script src="/static/usage.js"></script>
 <script src="/static/render-engine.js"></script>
 <script src="/static/speech-client.js"></script>
 <script>

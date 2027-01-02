@@ -7,7 +7,9 @@ The search runs at DeepSeek, so this computer does not contact the pages itself.
 from datetime import datetime
 from time import monotonic
 
+from jarvis.config import config
 from jarvis.reminders import WEEKDAYS
+from jarvis.usage import record
 
 # The search tools exist for this model only, whatever model Jarvis chats with.
 MODEL = "deepseek-flash"
@@ -35,7 +37,7 @@ def lookup(question: str, cancel_event=None) -> dict:
 
     now = datetime.now()
     deadline = monotonic() + TOTAL_SECONDS
-    answer, sources, reason = "", {}, None
+    answer, sources, reason, usage = "", {}, None, None
     try:
         client = get_llm().client.with_options(timeout=READ_TIMEOUT, max_retries=1)
         stream = client.chat.completions.create(
@@ -53,6 +55,7 @@ def lookup(question: str, cancel_event=None) -> dict:
                 if monotonic() > deadline:
                     reason = "timeout"
                     break
+                usage = getattr(chunk, "usage", None) or usage
                 if not chunk.choices:
                     continue
                 choice = chunk.choices[0]
@@ -63,6 +66,7 @@ def lookup(question: str, cancel_event=None) -> dict:
             stream.close()
     except Exception as exc:
         return {"success": False, "message": "联网查询失败。" + friendly_error(exc)}
+    record("web", MODEL, usage, config.OFFICIAL_API)
     if not answer.strip():
         return {"success": False, "message": "联网查询没有得到结果，请换个问法，或让我打开浏览器搜索。"}
     result = {

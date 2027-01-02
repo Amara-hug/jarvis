@@ -1,0 +1,17 @@
+/* The frame of the panel shares its look with proactive.css. */
+#usageStatus:empty { display: none; }
+#usageTotals { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+#usageTotals > div { padding: 10px 14px; background: #162631; border: 1px solid #263846; border-radius: 12px; }
+#usageTotals > div:first-child { position: relative; grid-column: 1 / -1; }
+#usageTotals small { display: block; }
+#usageTotals strong { font-size: 19px; font-weight: 600; }
+#usageTotals > div:first-child strong { font-size: 30px; line-height: 1.35; }
+#usageTotals a { position: absolute; top: 9px; right: 14px; font-size: 12px; color: #90dfd6; }
+#usagePanel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+#usagePanel caption { padding: 16px 0 6px; font-size: 14px; font-weight: 600; text-align: left; color: #90dfd6; }
+#usagePanel :is(th, td) { padding: 4px 0 4px 14px; font-weight: 400; text-align: right; white-space: nowrap; }
+#usagePanel th { min-width: 56px; padding-left: 0; text-align: left; color: #a3bac9; }
+#usagePanel td { font-variant-numeric: tabular-nums; }
+#usagePanel .usage-bar { width: 100%; }
+#usagePanel .usage-bar i { display: block; min-width: 2px; height: 8px; border-radius: 0 4px 4px 0; background: #46b3a2; }
+#usageNote { padding-top: 4px; }

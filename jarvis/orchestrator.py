@@ -14,6 +14,7 @@ from jarvis.llm import get_llm
 from jarvis.planner import LocalTask, PlanTask, ReminderSearch, parse_plan, single_task
 from jarvis.proactive import ReviewTask, review
 from jarvis.memory.long_term import LongTermMemory, estimate_token_count
+from jarvis.usage import UsageTask, parse_usage, report
 
 HELP = ("将 UTF-8 的 .md 或 .txt 文件放入项目的 knowledge 文件夹。\n"
         "输入 /kb 语音唤醒 查看本地原文。\n"
@@ -23,9 +24,9 @@ PROMPT = """你是私人助手 Jarvis。请简明回答用户的问题，只依�
 不要输出文件名或另列来源，系统会附上来源。"""
 
 
-def route_intent(message: str) -> LocalTask | PlanTask | None:
+def route_intent(message: str) -> LocalTask | PlanTask | UsageTask | None:
     """Ordinary chat never needs a classifier request or a directory scan."""
-    return parse_plan(message) or single_task(message)
+    return parse_usage(message) or parse_plan(message) or single_task(message)
 
 
 def _synthesis(task, passages, cancel):
@@ -169,6 +170,14 @@ def _review_answer(task, cancel, store, conversation_id):
         yield result.error or result.data
 
 
+def _usage_answer(cancel):
+    yield ("__status__", "usage")
+    # Asks DeepSeek for the balance, which can take longer than a look at local files.
+    results = dispatch([AgentTask("用量", lambda _: report())], cancel, monotonic() + 15)
+    if results:
+        yield results["用量"].error or results["用量"].data
+
+
 def _step_title(task):
     if isinstance(task, AgendaTask):
         periods = {"today": "今天", "tomorrow": "明天", "after": "后天",
@@ -264,13 +273,15 @@ def _plan_answer(plan, cancel, store, conversation_id):
     yield from sections
 
 
-def assistant_reply(task: LocalTask | PlanTask, cancel: Event,
+def assistant_reply(task: LocalTask | PlanTask | UsageTask, cancel: Event,
                     store: LongTermMemory, conversation_id: str | None = None):
     """Use the same stream contract as the ordinary tool loop."""
     chunks = []
     if not cancel.is_set():
         if isinstance(task, PlanTask):
             stream = _plan_answer(task, cancel, store, conversation_id)
+        elif isinstance(task, UsageTask):
+            stream = _usage_answer(cancel)
         elif isinstance(task, ReviewTask):
             stream = _review_answer(task, cancel, store, conversation_id)
         elif isinstance(task, AgendaTask):

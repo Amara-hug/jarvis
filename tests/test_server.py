@@ -16,6 +16,7 @@ from jarvis import diagnostics, llm, persona, server, tools, tts
 from jarvis.__main__ import bind_server_socket, run_web
 from jarvis.config import config
 from jarvis.desktop import JarvisDesktopApp
+from jarvis.memory import long_term
 from jarvis.memory.long_term import LongTermMemory
 
 
@@ -539,6 +540,19 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status, {"cpu": 7, "memory": 41, "voice": voice, "model": ""})
         with patch("jarvis.tts._local_tts_available", return_value=True):
             self.assertEqual((await self.client.get("/api/system")).json()["voice"], "local")
+
+    async def test_usage_is_available_without_a_key_and_stays_out_of_the_conversation(self):
+        self.replace(long_term, "long_term", self.db)
+        self.replace(server.config, "DEEPSEEK_API_KEY", "")
+        self.db.add_usage(date.today().isoformat(), "chat", "deepseek-v4-pro", False, 0, 0, 1_000_000)
+        data = (await self.client.get("/api/usage")).json()
+        self.assertEqual((data["balance"], data["today"]["cost"], len(data["days"])), ("", "13.50 元", 7))
+        self.assertIn("DEEPSEEK_API_KEY", data["balance_note"])
+        reply = await self.chat("余额还剩多少？", "usage")
+        self.assertTrue(reply[0][1]["text_only"])
+        self.assertIn("今天 13.50 元，1 次请求", reply[-1][1]["text"])
+        self.assertEqual(self.db.get_conversation_context("default", "余额"), ([], []))
+        self.llm.chat_with_tools.assert_not_called()
 
     async def test_pages_name_the_version_and_never_mix_with_older_scripts(self):
         self.replace(server, "_html_cache", {})

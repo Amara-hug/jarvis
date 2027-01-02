@@ -5,6 +5,7 @@ import logging
 from time import monotonic
 
 from jarvis.config import ConfigError, config
+from jarvis.usage import record
 
 logger = logging.getLogger(__name__)
 
@@ -74,13 +75,6 @@ def _options(background: bool = False) -> dict:
     return options
 
 
-def _log_usage(model: str, usage):
-    """Shows in jarvis.log how much of a request was billed at the lower price for repeats."""
-    if usage:
-        logger.info("tokens model=%s input=%s repeated=%s output=%s", model, usage.prompt_tokens,
-                    getattr(usage, "prompt_cache_hit_tokens", None), usage.completion_tokens)
-
-
 class LLMClient:
     """封装 DeepSeek API 调用, 支持流式输出."""
 
@@ -146,7 +140,7 @@ class LLMClient:
                 response.close()
             except Exception:
                 pass
-        _log_usage(request["model"], usage)
+        record("chat", request["model"], usage, config.OFFICIAL_API)
         yield ("result", text, parts, reasoning, reason)
 
     def chat(self, system_prompt: str, messages: list[dict],
@@ -194,7 +188,7 @@ class LLMClient:
             messages=[{"role": "system", "content": system_prompt}, *messages],
             stream=False, **options,
         )
-        _log_usage(model, getattr(response, "usage", None))
+        record("memory", model, getattr(response, "usage", None), config.OFFICIAL_API)
         return response.choices[0].message.content or ""
 
     def chat_with_tools(self, system_prompt: str, messages: list[dict],

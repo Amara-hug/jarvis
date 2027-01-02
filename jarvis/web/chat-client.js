@@ -148,6 +148,7 @@ window.jarvisChat = (() => {
 
   const toolLabels = {
     open_app: '打开应用', search_web: '打开搜索页', web_lookup: '联网查询', get_system_info: '读取电脑状态',
+    get_usage: '查询用量和余额',
     take_screenshot: '识别屏幕文字', read_clipboard: '读取剪贴板', write_clipboard: '写入剪贴板',
     set_timer: '设置提醒', set_reminder: '设置提醒', cancel_reminder: '取消提醒',
   };
